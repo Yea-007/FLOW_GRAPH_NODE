@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { CanvasEditor } from "../features/canvas/CanvasEditor";
-import type { NoteKind, TextBox } from "../features/notes/types";
+import { canvasContent, canvasSummary, readDefaultBackground } from "../features/canvas/canvasModel";
+import type { CanvasContent, NoteKind } from "../features/notes/types";
 import { exportCanvasNote, importCanvasNote, exportMarkdownNote, importMarkdownNote } from "../features/importExport/api";
 import { MarkdownPreview } from "../features/markdown/MarkdownPreview";
 import { resolvePreviewEdit, type PreviewEdit } from "../features/markdown/previewEditing";
@@ -68,7 +69,7 @@ type ReloadState =
   | { id: string; phase: "confirm" | "loading" }
   | { id: string; phase: "complete"; message: string; warning: boolean };
 
-interface WorkspaceDocument extends EditorDocument { boxes?: TextBox[] }
+interface WorkspaceDocument extends EditorDocument { canvas?: CanvasContent }
 
 interface NoteMenuState {
   x: number;
@@ -308,11 +309,12 @@ export function MainWindow({
   const [bookmarks, setBookmarks] = useState<NoteBookmark[]>(emptyBookmarks);
   const [markingBookmark, setMarkingBookmark] = useState(false);
   const [bookmarkJump, setBookmarkJump] = useState<{ offset: number } | null>(null);
-  const [boxes, setBoxes] = useState<TextBox[] | undefined>();
+  const [canvas, setCanvas] = useState<CanvasContent>();
+  const boxes = canvas?.boxes;
   const canvasRevision = useRef(new Map<string, number>());
   const [canvasConflict, setCanvasConflict] = useState(false);
   const documentRef = useRef<WorkspaceDocument>({ content: "", ranges: [] });
-  const historyRef = useRef(new ContentHistory(JSON.stringify(documentRef.current)));
+  const historyRef = useRef(new ContentHistory(documentRef.current));
   const styleConflictRef = useRef(false);
   const [styleConflict, setStyleConflict] = useState(false);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -322,11 +324,13 @@ export function MainWindow({
   saveStateRef.current = saveState;
   const noteReload = reloadState?.id === selectedId ? reloadState : null;
   const commitDocument = useCallback((next: WorkspaceDocument, typing = false) => {
-    historyRef.current.record(JSON.stringify(next), typing);
+    if (next.canvas || JSON.stringify(next) !== JSON.stringify(documentRef.current)) {
+      historyRef.current.record(next, typing);
+    }
     documentRef.current = next;
     revisionRef.current++;
     saveStateRef.current = "dirty";
-    setBoxes(next.boxes);
+    setCanvas(next.canvas);
     setContent(next.content); setRanges(next.ranges); setBookmarks(next.bookmarks ?? emptyBookmarks); setSaveState("dirty");
   }, []);
   const changeContent = useCallback((next: string, typing = false, sourceEdit?: TextEdit) => {
@@ -348,12 +352,11 @@ export function MainWindow({
   }, [changeContent, content, selectedId]);
   const formatContent = useCallback((next: string) => changeContent(next), [changeContent]);
   const restoreHistory = useCallback((redo: boolean) => {
-    const encoded = redo ? historyRef.current.redo() : historyRef.current.undo();
-    if (encoded === undefined) return;
-    const next: WorkspaceDocument = JSON.parse(encoded);
+    const next = redo ? historyRef.current.redo() : historyRef.current.undo();
+    if (next === undefined) return;
     documentRef.current = next; revisionRef.current++;
     saveStateRef.current = "dirty";
-    setBoxes(next.boxes);
+    setCanvas(next.canvas);
     setContent(next.content); setRanges(next.ranges); setBookmarks(next.bookmarks ?? emptyBookmarks); setSaveState("dirty");
   }, []);
 
@@ -409,7 +412,7 @@ export function MainWindow({
     const stale = !!saved && saved.content !== note.content;
     const conflict = stale && saved.ranges.length > 0;
     const next: WorkspaceDocument = note.canvas
-      ? { content: note.content, ranges: [], boxes: note.canvas.boxes }
+      ? { content: note.content, ranges: [], canvas: canvasContent(note.canvas) }
       : saved && !stale ? saved : migrateLegacyStyles(note.content);
     if (note.canvas) canvasRevision.current.set(note.id, note.canvas.revision);
     setCanvasConflict(false);
@@ -418,8 +421,8 @@ export function MainWindow({
     activeIdRef.current = note.id;
     revisionRef.current++;
     documentRef.current = next;
-    historyRef.current = new ContentHistory(JSON.stringify(next));
-    setBoxes(next.boxes);
+    historyRef.current = new ContentHistory(next);
+    setCanvas(next.canvas);
     setContent(next.content); setRanges(next.ranges); setBookmarks(next.bookmarks ?? emptyBookmarks);
     setMarkingBookmark(false);
     setBookmarkJump(null);
@@ -461,7 +464,7 @@ export function MainWindow({
 
   const clearCurrentNote = useCallback(() => {
     setSelectedId(null);
-    setBoxes(undefined);
+    setCanvas(undefined);
     setCanvasConflict(false);
     reloadRequestRef.current = null;
     setReloadState(null);
@@ -469,7 +472,7 @@ export function MainWindow({
     activeIdRef.current = null; revisionRef.current++;
     styleConflictRef.current = false; setStyleConflict(false);
     documentRef.current = { content: "", ranges: [] };
-    historyRef.current = new ContentHistory(JSON.stringify(documentRef.current));
+    historyRef.current = new ContentHistory(documentRef.current);
     setContent(""); setRanges([]); setBookmarks(emptyBookmarks);
     setMarkingBookmark(false);
     setBookmarkJump(null);
@@ -582,11 +585,11 @@ export function MainWindow({
     setSaveState("saving");
     try {
       await previousSave;
-      const note = snapshot.boxes
-        ? await saveCanvas(selectedId, { title, boxes: snapshot.boxes, revision: canvasRevision.current.get(selectedId) })
+      const note = snapshot.canvas
+        ? await saveCanvas(selectedId, { title, ...snapshot.canvas, revision: canvasRevision.current.get(selectedId) })
         : await updateNote(selectedId, { title, content: snapshot.content });
       if (note.canvas) canvasRevision.current.set(note.id, note.canvas.revision);
-      if (!snapshot.boxes) await saveNoteStyles(selectedId, snapshot);
+      if (!snapshot.canvas) await saveNoteStyles(selectedId, snapshot);
       replaceNoteMetadata(note);
       if (activeIdRef.current !== selectedId) return note;
       saveStateRef.current = revisionRef.current === revision ? "saved" : "dirty";
@@ -602,7 +605,7 @@ export function MainWindow({
       }
       return null;
     } finally { release(); }
-  }, [content, boxes, replaceNoteMetadata, selectedId, title]);
+  }, [content, canvas, replaceNoteMetadata, selectedId, title]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -710,7 +713,9 @@ export function MainWindow({
     try {
       if (!(await canLeaveNote())) return;
       const request = parentId ? { title: "", content: "", parentId } : { title: "", content: "" };
-      const note = kind === "canvas" ? await saveCanvas(null, { title: "", boxes: [], parentId }) : await createNote(request);
+      const note = kind === "canvas"
+        ? await saveCanvas(null, { title: "", boxes: [], background: await readDefaultBackground(), parentId })
+        : await createNote(request);
       replaceNoteMetadata(note);
       applyNote(note);
     } catch (error) {
@@ -902,10 +907,7 @@ export function MainWindow({
   const handleExportNote = async (note: NoteMetadata) => {
     setErrorMessage(null);
     try {
-      if (note.id === selectedId && saveState === "dirty") {
-        const saved = await saveCurrentNote();
-        if (!saved) return;
-      }
+      if (note.id === selectedId && !(await canLeaveNote())) return;
 
       const exportNote = note.kind === "canvas" ? exportCanvasNote : exportMarkdownNote;
       await exportNote({
@@ -1366,9 +1368,9 @@ export function MainWindow({
 
             {canvasConflict && <div className="conflict-banner" role="alert">这篇笔记已有其他修改，当前草稿仍在此处。
               <button onClick={async () => {
-                if (!boxes) return;
+                if (!canvas) return;
                 try {
-                  const copy = await saveCanvas(null, { title: (title || "自由笔记") + "（副本）", boxes, parentId: selectedNote?.parentId });
+                  const copy = await saveCanvas(null, { title: (title || "自由笔记") + "（副本）", ...canvas, parentId: selectedNote?.parentId });
                   replaceNoteMetadata(copy); applyNote(copy);
                 } catch (e) { setErrorMessage(getErrorMessage(e)); }
               }}>另存为副本</button>
@@ -1378,11 +1380,14 @@ export function MainWindow({
                 <div className="flex-1 flex items-center justify-center text-[13px] text-ink-ghost">
                   选择或新建一篇笔记
                 </div>
-              ) : boxes ? (
-                <CanvasEditor boxes={boxes} fontSize={settingsConfig?.fontSize ?? 14} onHistory={restoreHistory}
-                  onChange={(next, typing) => commitDocument({ boxes: next, ranges: [],
-                    content: [...next].sort((a, b) => a.y - b.y || a.x - b.x).map(box => box.text).join("\n")
-                  }, typing)} />
+              ) : canvas ? (
+                <CanvasEditor document={canvas} fontSize={settingsConfig?.fontSize ?? 14} onHistory={restoreHistory}
+                  onChange={(edit, typing) => {
+                    const current = documentRef.current.canvas;
+                    if (!current || activeIdRef.current !== selectedId) return;
+                    const next = edit(current);
+                    if (next !== current) commitDocument({ canvas: next, ranges: [], content: canvasSummary(next) }, typing);
+                  }} />
               ) : (
                 <>
                   <div

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { TextBox } from "./types";
+import type { CanvasContent } from "./types";
 import type { EditorDocument } from "../markdown/documentModel";
 import type { Note, NoteDropPosition, NoteGroupTarget, NoteIcon, NoteMetadata, NoteReorderEntry, SaveNoteRequest } from "./types";
 
@@ -22,8 +22,8 @@ export function reloadNoteTree(id: string): Promise<{
   return invoke("notes_reload_tree", { id });
 }
 
-export function saveCanvas(id: string | null, request: {
-  title: string; boxes: TextBox[]; revision?: number; parentId?: string | null;
+export function saveCanvas(id: string | null, request: CanvasContent & {
+  title: string; revision?: number; parentId?: string | null;
 }): Promise<Note> {
   return invoke("notes_save_canvas", { id, request });
 }

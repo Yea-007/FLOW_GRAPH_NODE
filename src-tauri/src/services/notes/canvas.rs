@@ -1,6 +1,8 @@
 use super::*;
 
 const SUFFIX: &str = ".floral-canvas.json";
+const VERSION: u32 = 2;
+const MAX_ASSET_BASE64: usize = 14 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TextBox {
@@ -8,7 +10,99 @@ pub struct TextBox {
     pub x: u32,
     pub y: u32,
     pub width: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<u32>,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasBackground {
+    pattern: PaperPattern,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spacing: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    line_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fit: Option<ImageFit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opacity: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum PaperPattern {
+    Plain,
+    Ruled,
+    Grid,
+    Dots,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum ImageFit {
+    Contain,
+    Cover,
+    Tile,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CanvasPoint {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CanvasStroke {
+    id: String,
+    points: Vec<CanvasPoint>,
+    color: String,
+    width: u32,
+    highlighter: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CanvasItem {
+    id: String,
+    x: u32,
+    y: u32,
+    width: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layer: Option<u32>,
+    #[serde(flatten)]
+    content: ItemContent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum ItemContent {
+    Image { name: String, data: String },
+    Printout { name: String, data: String },
+    Attachment { name: String, data: String },
+    Link { name: String, url: String },
+    Table { cells: Vec<Vec<String>> },
+    Formula { source: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CanvasContent {
+    pub boxes: Vec<TextBox>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    background: Option<CanvasBackground>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    items: Vec<CanvasItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    strokes: Vec<CanvasStroke>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -17,14 +111,16 @@ pub struct CanvasFile {
     pub id: String,
     pub title: String,
     pub revision: u64,
-    pub boxes: Vec<TextBox>,
+    #[serde(flatten)]
+    pub content: CanvasContent,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasRequest {
     pub title: String,
-    pub boxes: Vec<TextBox>,
+    #[serde(flatten)]
+    pub content: CanvasContent,
     pub revision: Option<u64>,
     pub parent_id: Option<String>,
 }
@@ -40,29 +136,63 @@ impl CanvasFile {
     }
 
     fn validate(&self) -> Result<(), AppError> {
-        if self.version != 1 {
+        if !matches!(self.version, 1 | VERSION) {
             return Err(AppError::new(
                 "unsupportedVersion",
                 "此自由笔记的格式版本暂不受支持",
             ));
         }
         let mut ids = HashSet::new();
+        let valid_size = |width, height: Option<u32>| width >= 80 && height.is_none_or(|h| h >= 48);
+        let mut unique = |id: &'_ String| !id.is_empty() && ids.insert(id.clone());
         if self
+            .content
             .boxes
             .iter()
-            .any(|b| b.id.is_empty() || !ids.insert(&b.id) || b.width < 80)
+            .any(|b| !unique(&b.id) || !valid_size(b.width, b.height))
+            || self.content.items.iter().any(|item| {
+                !unique(&item.id) || !valid_size(item.width, item.height) || !item.content.valid()
+            })
+            || self.content.strokes.iter().any(|s| {
+                !unique(&s.id)
+                    || s.points.is_empty()
+                    || s.points.len() > 100_000
+                    || !(1..=48).contains(&s.width)
+                    || !valid_color(&s.color)
+            })
+            || self.content.background.as_ref().is_some_and(|bg| {
+                bg.spacing.is_some_and(|s| !(8..=96).contains(&s))
+                    || bg.line_color.as_deref().is_some_and(|s| !valid_color(s))
+                    || bg.color.as_deref().is_some_and(|s| !valid_color(s))
+                    || bg.opacity.is_some_and(|o| o > 100)
+                    || bg.image.as_deref().is_some_and(|i| !valid_image(i))
+            })
         {
-            return Err(AppError::new("invalidCanvas", "文字框标识或宽度无效"));
+            return Err(AppError::new(
+                "invalidCanvas",
+                "自由笔记的画布内容或格式无效",
+            ));
         }
         Ok(())
     }
 
     fn summary(&self) -> String {
-        let mut ordered: Vec<_> = self.boxes.iter().collect();
-        ordered.sort_by_key(|b| (b.y, b.x));
-        ordered
+        let mut ordered: Vec<_> = self
+            .content
+            .boxes
             .iter()
-            .map(|b| b.text.as_str())
+            .map(|b| (b.y, b.x, b.text.clone()))
+            .chain(
+                self.content
+                    .items
+                    .iter()
+                    .map(|i| (i.y, i.x, i.content.summary())),
+            )
+            .collect();
+        ordered.sort_by_key(|&(y, x, _)| (y, x));
+        ordered
+            .into_iter()
+            .map(|(_, _, text)| text)
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -82,6 +212,82 @@ impl CanvasFile {
         let mut note = metadata.into_note(content);
         note.canvas = Some(self);
         note
+    }
+}
+
+fn valid_color(value: &str) -> bool {
+    value.len() == 7
+        && value.starts_with('#')
+        && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+fn valid_base64(value: &str) -> bool {
+    value.len() <= MAX_ASSET_BASE64
+        && value.len() % 4 == 0
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+}
+
+fn valid_image(value: &str) -> bool {
+    value.split_once(";base64,").is_some_and(|(kind, data)| {
+        matches!(
+            kind,
+            "data:image/png"
+                | "data:image/jpeg"
+                | "data:image/webp"
+                | "data:image/gif"
+                | "data:image/bmp"
+        ) && !data.is_empty()
+            && valid_base64(data)
+    })
+}
+
+impl ItemContent {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Image { data, .. } | Self::Printout { data, .. } => valid_image(data),
+            Self::Attachment { data, .. } => valid_base64(data),
+            Self::Link { url, .. } => url.starts_with("https://") || url.starts_with("http://"),
+            Self::Table { cells } => {
+                !cells.is_empty()
+                    && cells.len() <= 200
+                    && (1..=40).contains(&cells[0].len())
+                    && cells.iter().all(|row| row.len() == cells[0].len())
+            }
+            Self::Formula { source } => !source.trim().is_empty() && source.len() <= 16_000,
+        }
+    }
+
+    fn summary(&self) -> String {
+        match self {
+            Self::Image { name, .. }
+            | Self::Printout { name, .. }
+            | Self::Attachment { name, .. }
+            | Self::Link { name, .. } => name.clone(),
+            Self::Table { cells } => cells
+                .iter()
+                .map(|row| row.join(" "))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Self::Formula { source } => source.clone(),
+        }
+    }
+}
+
+impl CanvasFile {
+    fn background_for_legacy(&mut self) {
+        if self.version == 1 && self.content.background.is_none() {
+            self.content.background = Some(CanvasBackground {
+                pattern: PaperPattern::Dots,
+                spacing: Some(20),
+                line_color: None,
+                color: None,
+                image: None,
+                fit: None,
+                opacity: None,
+            });
+        }
     }
 }
 
@@ -145,11 +351,11 @@ impl NoteStore {
             )
         };
         let file = CanvasFile {
-            version: 1,
+            version: VERSION,
             id: item.id.clone(),
             title: request.title,
             revision,
-            boxes: request.boxes,
+            content: request.content,
         };
         file.validate()?;
         let content = file.summary();
@@ -232,12 +438,13 @@ impl NoteStore {
     }
 
     pub fn import_canvas(&self, path: &Path) -> Result<Note, AppError> {
-        let file = CanvasFile::read(path)?;
+        let mut file = CanvasFile::read(path)?;
+        file.background_for_legacy();
         self.save_canvas(
             None,
             CanvasRequest {
                 title: file.title,
-                boxes: file.boxes,
+                content: file.content,
                 revision: None,
                 parent_id: None,
             },

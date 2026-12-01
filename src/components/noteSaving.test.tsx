@@ -120,6 +120,14 @@ async function type(selector: string, value: string) {
   });
 }
 
+async function typeCanvas(value: string) {
+  const field = container.querySelector<HTMLElement>('[aria-label="文字框正文"]')!;
+  await act(async () => {
+    field.innerText = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
 async function click(label: string) {
   const button = [...container.querySelectorAll("button")].find(
     (item) => item.title === label || item.textContent === label,
@@ -178,15 +186,16 @@ describe("自由笔记", () => {
     }));
     await mount(<MainWindow />);
     await click("＋ 添加文字框");
-    await type('textarea[aria-label="文字框正文"]', "例题");
+    await typeCanvas("例题");
     await click("保存");
     expect(saveCanvas).toHaveBeenCalledExactlyOnceWith(initial.id, {
-      title: "课堂", revision: 7, boxes: [expect.objectContaining({ text: "例题", width: 240 })]
+      title: "课堂", revision: 7, boxes: [expect.objectContaining({ text: "例题", width: 240 })],
+      background: { pattern: "dots", spacing: 20 }
     });
     await click("删除框");
     expect(container.querySelector(".canvas-box")).toBeNull();
     await click("撤销");
-    expect(container.querySelector<HTMLTextAreaElement>(".canvas-box textarea")?.value).toBe("例题");
+    expect(container.querySelector(".canvas-text")?.textContent).toBe("例题");
     expect(saveNoteStyles).not.toHaveBeenCalled();
     expect(updateNote).not.toHaveBeenCalled();
   });
@@ -197,14 +206,43 @@ describe("自由笔记", () => {
     vi.mocked(saveCanvas).mockRejectedValueOnce({code: "canvasConflict", message: "修订冲突"});
     await mount(<MainWindow />);
     await click("＋ 添加文字框");
-    await type('textarea[aria-label="文字框正文"]', "待问");
+    await typeCanvas("待问");
     await click("保存");
     expect(container.textContent).toContain("另存为副本");
-    expect(container.querySelector<HTMLTextAreaElement>(".canvas-box textarea")?.value).toBe("待问");
+    expect(container.querySelector(".canvas-text")?.textContent).toBe("待问");
     vi.mocked(saveCanvas).mockResolvedValueOnce({ ...initial, id: "copy", title: "课堂（副本）" });
     await click("另存为副本");
     expect(saveCanvas).toHaveBeenLastCalledWith(null, expect.objectContaining({ title: "课堂（副本）",
       boxes: [expect.objectContaining({ text: "待问" })] }));
+  });
+
+  test("saves manual height and paper settings and undoes the paper edit", async () => {
+    const loaded: Note = {
+      ...initial, content: "保留内容",
+      canvas: { ...initial.canvas!, boxes: [{ id: "box", x: 12, y: 24, width: 240, text: "保留内容" }] },
+    };
+    vi.mocked(listNotes).mockResolvedValue([metadataFromNote(loaded)]);
+    vi.mocked(getNote).mockResolvedValue(loaded);
+    vi.mocked(saveCanvas).mockImplementation(async (_id, request) => ({
+      ...loaded, canvas: { ...loaded.canvas!, ...request, revision: 8 },
+    }));
+    await mount(<MainWindow />);
+    await act(async () => container.querySelector<HTMLElement>(".canvas-text")!.focus());
+    await click("位置与大小");
+    await type('input[name="height"]', "145");
+    await click("应用");
+    expect(container.querySelector<HTMLElement>(".canvas-box")!.style.height).toBe("145px");
+    await click("绘图");
+    await click("▦ 设置背景格式");
+    await click("标准网格");
+    await click("保存");
+    expect(saveCanvas).toHaveBeenLastCalledWith(loaded.id, expect.objectContaining({
+      boxes: [expect.objectContaining({ height: 145, text: "保留内容" })],
+      background: { pattern: "grid", spacing: 22 },
+    }));
+    await click("撤销");
+    expect(container.querySelector('button[aria-label="点阵"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector<HTMLElement>(".canvas-box")!.style.height).toBe("145px");
   });
 
   test("opens a read-only summary in the small window", async () => {
@@ -215,6 +253,23 @@ describe("自由笔记", () => {
     expect(container.querySelector("textarea")).toBeNull();
     await click("关闭");
     expect(updateNote).not.toHaveBeenCalled();
+  });
+
+  test("renders supported formatting from imported text boxes without executable markup", async () => {
+    const loaded: Note = {
+      ...initial, content: "格式",
+      canvas: { ...initial.canvas!, boxes: [{
+        id: "imported", x: 0, y: 0, width: 240, text: "格式",
+        html: '<span style="font-weight: bold" onclick="changed()">格式</span><svg onload="changed()"></svg><img src="external">',
+      }] },
+    };
+    vi.mocked(listNotes).mockResolvedValue([metadataFromNote(loaded)]);
+    vi.mocked(getNote).mockResolvedValue(loaded);
+    await mount(<MainWindow />);
+    const field = container.querySelector(".canvas-text")!;
+    expect(field.querySelector("span")?.style.fontWeight).toBe("bold");
+    expect(field.textContent).toBe("格式");
+    expect(field.querySelector("svg, img, [onclick]")).toBeNull();
   });
 });
 

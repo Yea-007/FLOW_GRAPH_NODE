@@ -1112,13 +1112,19 @@ mod tests {
         let parent = store.create_note(SaveNoteRequest { title: "讲义".into(), content: "# 讲义".into(), parent_id: None }).unwrap();
         let request = |revision| serde_json::from_value(serde_json::json!({
             "title": "课堂", "revision": revision, "parentId": parent.id, "boxes": [
-              {"id":"a","x":360,"y":20,"width":240,"text":"例题"},
+              {"id":"a","x":360,"y":20,"width":240,"height":160,"layer":1,"text":"例题","html":"<b>例题</b>"},
               {"id":"b","x":10,"y":20,"width":120,"text":"概念"},
               {"id":"c","x":20,"y":120,"width":240,"text":"待问"}
-            ]
+            ],
+            "background": {"pattern":"grid","spacing":22,"lineColor":"#9eada1","opacity":30},
+            "items": [
+              {"id":"d","x":20,"y":200,"width":240,"type":"table","cells":[["答案","42"]]},
+              {"id":"f","x":20,"y":270,"width":240,"type":"attachment","name":"材料.txt","data":"YWJj"}
+            ],
+            "strokes": [{"id":"e","color":"#302020","width":3,"highlighter":false,"points":[{"x":5,"y":12},{"x":20,"y":21}]}]
         })).unwrap();
         let created = store.save_canvas(None, request(None::<u64>)).unwrap();
-        assert_eq!(created.content, "概念\n例题\n待问");
+        assert_eq!(created.content, "概念\n例题\n待问\n答案 42\n材料.txt");
         assert_eq!(created.parent_id.as_deref(), Some(parent.id.as_str()));
         let edited = store.save_canvas(Some(&created.id), request(Some(1))).unwrap();
         assert_eq!(edited.canvas.as_ref().unwrap().revision, 2);
@@ -1131,7 +1137,7 @@ mod tests {
         store.export_canvas(&edited.id, &export).unwrap();
         let copy = store.import_canvas(&export).unwrap();
         assert_ne!(copy.id, edited.id);
-        assert_eq!(copy.canvas.unwrap().boxes, edited.canvas.as_ref().unwrap().boxes);
+        assert_eq!(copy.canvas.unwrap().content, edited.canvas.as_ref().unwrap().content);
         let mut metadata = store.load_metadata().unwrap();
         metadata.notes.retain(|n| n.id != edited.id);
         store.save_metadata(&metadata).unwrap();
@@ -1141,12 +1147,29 @@ mod tests {
         assert_eq!(store.read_note(&edited.id).unwrap().content, edited.content);
         let path = store.note_path(&edited.file_name);
         let mut future = edited.canvas.unwrap();
-        future.version = 2;
+        future.version = 3;
         write_json_atomic(&path, &future).unwrap();
         assert_eq!(store.read_note(&edited.id).unwrap_err().code, "unsupportedVersion");
         assert!(store.save_canvas(Some(&edited.id), request(Some(2))).is_err());
         assert_eq!(serde_json::from_slice::<CanvasFile>(&fs::read(path).unwrap()).unwrap(), future);
         assert_eq!(store.read_note(&parent.id).unwrap().content, "# 讲义");
+    }
+
+    #[test]
+    fn legacy_canvas_import_keeps_automatic_height_and_point_grid() {
+        let store = NoteStore::new(test_root("canvas-legacy-import"));
+        let path = store.base_dir().join("old.json");
+        write_json_atomic(&path, &serde_json::json!({
+            "version": 1, "id": Uuid::new_v4().to_string(), "title": "旧页", "revision": 1,
+            "boxes": [{"id": "a", "x": 15, "y": 20, "width": 240, "text": "旧正文"}]
+        })).unwrap();
+        let note = store.import_canvas(&path).unwrap();
+        assert_eq!(note.content, "旧正文");
+        let canvas = serde_json::to_value(note.canvas.unwrap()).unwrap();
+        assert_eq!(canvas["version"], 2);
+        assert_eq!(canvas["background"]["pattern"], "dots");
+        assert_eq!(canvas["boxes"][0]["y"], 20);
+        assert!(canvas["boxes"][0].get("height").is_none());
     }
 
     fn test_root(name: &str) -> PathBuf {
