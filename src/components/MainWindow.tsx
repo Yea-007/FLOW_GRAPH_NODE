@@ -353,16 +353,18 @@ export function MainWindow({
   const formatContent = useCallback((next: string) => changeContent(next), [changeContent]);
   const restoreHistory = useCallback((redo: boolean) => {
     const next = redo ? historyRef.current.redo() : historyRef.current.undo();
-    if (next === undefined) return;
+    if (next === undefined) return false;
     documentRef.current = next; revisionRef.current++;
     saveStateRef.current = "dirty";
     setCanvas(next.canvas);
     setContent(next.content); setRanges(next.ranges); setBookmarks(next.bookmarks ?? emptyBookmarks); setSaveState("dirty");
+    return true;
   }, []);
 
   useEffect(() => {
     function handleUndo(event: KeyboardEvent) {
       if (event.key === "Escape") setMarkingBookmark(false);
+      if (event.defaultPrevented || documentRef.current.canvas) return;
       const target = event.target as HTMLElement;
       if (!target.closest("[data-note-editor]")) return;
       if (target.closest("textarea") && target !== contentRef.current) return;

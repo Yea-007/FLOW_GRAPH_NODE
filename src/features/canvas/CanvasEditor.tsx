@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { PointerEvent } from "react";
+import type { KeyboardEvent, PointerEvent } from "react";
 import type { CanvasBackground, CanvasContent, CanvasItem, CanvasPoint, CanvasStroke, TextBox } from "../notes/types";
 import { CanvasBackgroundPanel, paperImageStyle, paperStyle } from "./CanvasBackground";
 import { CanvasText, CanvasFormatTools, readCanvasText } from "./CanvasText";
@@ -15,7 +15,7 @@ interface Props {
   document: CanvasContent;
   fontSize: number;
   onChange: (edit: (current: CanvasContent) => CanvasContent, typing?: boolean) => void;
-  onHistory: (redo: boolean) => void;
+  onHistory: (redo: boolean) => boolean;
 }
 
 type CanvasObject = TextBox | CanvasItem;
@@ -38,6 +38,7 @@ const handles: [Exclude<Handle, "move">, string][] = [
 ];
 const newText = (point: CanvasPoint, text = ""): TextBox => ({ ...point, id: crypto.randomUUID(), width: 240, text });
 const differentText = (box: TextBox, value: Pick<TextBox, "text" | "html">) => box.text !== value.text || box.html !== value.html;
+const nativeInput = "input, textarea, select, [contenteditable=true]";
 
 export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }: Props) {
   const { boxes, items = noItems, strokes = noStrokes, background = plainPaper } = canvas;
@@ -48,6 +49,7 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
   const formatting = useRef(false);
   const fontSizes = useRef(new Map<string, string>());
   const gesture = useRef<Gesture | null>(null);
+  const focusBeforeHistory = useRef<Element | null>(null);
   const assetRequest = useRef(0);
   const backgroundRequest = useRef(0);
   const [tab, setTab] = useState<Tab>("home");
@@ -81,6 +83,14 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
   const minPlaneHeight = Math.max(layout.height, inkExtent.bottom + 80, ...visible.map(o => o.y + (o.height ?? minHeight) + 80),
     spaceGuide ? spaceGuide.y + spaceGuide.height + 80 : 0);
 
+  useLayoutEffect(() => {
+    const previous = focusBeforeHistory.current;
+    focusBeforeHistory.current = null;
+    if (previous && !previous.isConnected && window.document.activeElement === window.document.body) {
+      plane.current?.focus({ preventScroll: true });
+    }
+  }, [canvas]);
+
   // Absolutely positioned objects do not size the paper. Measure their wrapped and edited content.
   useLayoutEffect(() => {
     const page = plane.current!;
@@ -109,6 +119,10 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
     return clamp ? { x: pixel(point.x), y: pixel(point.y) } : point;
   }
 
+  function focusCanvas() {
+    plane.current?.focus({ preventScroll: true });
+  }
+
   function choose(next: CanvasTool) {
     cancel();
     setTool(next);
@@ -117,7 +131,7 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
     setAutoFocus(null);
     if (next !== "select" && next !== "lasso") selectInk([]);
     if (next !== "write") {
-      (window.document.activeElement as HTMLElement | null)?.blur();
+      focusCanvas();
       setPending(null);
       if (next !== "select") select(null);
     }
@@ -156,15 +170,18 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
   }
 
   function removeSelection() {
-    if (selected) {
-      if (pending?.id === selected) setPending(null);
+    focusCanvas();
+    cancel();
+    setAutoFocus(null);
+    if (active) {
+      if (pending?.id === active.id) setPending(null);
       else onChange(current => ({
-        ...current, boxes: current.boxes.filter(box => box.id !== selected),
-        items: current.items?.filter(item => item.id !== selected),
+        ...current, boxes: current.boxes.filter(box => box.id !== active.id),
+        items: current.items?.filter(item => item.id !== active.id),
       }));
       select(null);
       setPanel(null);
-    } else if (inkIds.length) {
+    } else if (selectedInk.length) {
       onChange(current => ({ ...current, strokes: current.strokes?.filter(stroke => !inkIds.includes(stroke.id)) }));
       selectInk([]);
     }
@@ -202,6 +219,7 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
   }
 
   function appendItems(additions: CanvasItem[]) {
+    focusCanvas();
     onChange(current => ({ ...current, items: [...(current.items ?? []), ...additions] }));
     setPending(null); select(additions[0].id); selectInk([]); setAutoFocus(null);
   }
@@ -319,12 +337,15 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
     select(object.id); selectInk([]); setAutoFocus(null); setPanel(null);
     const height = event.currentTarget.parentElement!.offsetHeight;
     gesture.current = { kind: "object", pointer: event.pointerId, start, object, height, handle };
+    event.currentTarget.focus({ preventScroll: true });
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
   function beginPlane(event: PointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || gesture.current || event.target !== event.currentTarget || tool === "write") return;
+    if (event.button !== 0 || gesture.current || event.target !== event.currentTarget) return;
+    focusCanvas();
+    if (tool === "write") return;
     const point = canvasPoint(event.clientX, event.clientY);
     if (tool === "select") select(null);
     setAutoFocus(null);
@@ -434,6 +455,55 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
     if (finish) cancel();
   }
 
+  function changeHistory(redo: boolean) {
+    cancel();
+    focusBeforeHistory.current = window.document.activeElement;
+    if (!onHistory(redo)) focusBeforeHistory.current = null;
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    const key = event.key.toLowerCase();
+    const target = event.target as HTMLElement;
+    const input = target.closest(nativeInput);
+    const command = event.ctrlKey || event.metaKey;
+    if (command && !event.altKey && (key === "z" || key === "y")) {
+      // Text and table cells are saved in the page history. Form fields have local undo.
+      if (input && !target.closest(".canvas-text, .canvas-item-body")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      changeHistory(event.shiftKey || key === "y");
+      return;
+    }
+    if (key === "escape") {
+      event.preventDefault();
+      cancel();
+      setAutoFocus(null);
+      focusCanvas();
+      setPanel(null);
+      if (!input && !panel) {
+        select(null);
+        selectInk([]);
+        setPending(null);
+      }
+      return;
+    }
+    if (input || command || event.altKey) return;
+    if (key === "delete" && !event.shiftKey && (active || selectedInk.length)) {
+      event.preventDefault();
+      removeSelection();
+      return;
+    }
+    if (!active || !target.hasAttribute("data-move-box")) return;
+    const step = event.shiftKey ? 10 : 1;
+    const offsets: Record<string, [number, number]> = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] };
+    const offset = offsets[key];
+    if (offset) {
+      event.preventDefault();
+      changeObject({ ...active, x: pixel(active.x + offset[0]), y: pixel(active.y + offset[1]) });
+    }
+  }
+
   const hint = tool === "space" ? "在要留空的位置按住，向下拖动。"
     : tool === "lasso" ? "圈选笔迹后，可从选区内拖动。"
     : tool === "eraser" ? "划过笔迹即可擦除。"
@@ -447,23 +517,7 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
       const file = [...event.clipboardData.files].find(file => file.type.startsWith("image/"));
       if (file) { event.preventDefault(); event.stopPropagation(); void insertFile(file, "image"); }
     }}
-    onKeyDown={event => {
-      if (event.nativeEvent.isComposing) return;
-      const key = event.key.toLowerCase();
-      if ((event.ctrlKey || event.metaKey) && (key === "z" || key === "y")) {
-        event.preventDefault(); event.stopPropagation(); cancel(); onHistory(event.shiftKey || key === "y");
-      }
-      if (key === "escape") { cancel(); setPanel(null); select(null); selectInk([]); setPending(null); }
-      const target = event.target as HTMLElement;
-      if (key === "delete" && !target.closest("input, textarea, [contenteditable]") && (active || inkIds.length)) {
-        event.preventDefault(); removeSelection();
-      }
-      if (!active || !target.hasAttribute("data-move-box")) return;
-      const step = event.shiftKey ? 10 : 1;
-      const offsets: Record<string, [number, number]> = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] };
-      const offset = offsets[key];
-      if (offset) { event.preventDefault(); changeObject({ ...active, x: pixel(active.x + offset[0]), y: pixel(active.y + offset[1]) }); }
-    }}>
+    onKeyDown={handleKeyDown}>
     <header className="canvas-ribbon" onMouseDownCapture={() => {
       if (!activeText) return;
       const element = textFields.current.get(activeText.id);
@@ -483,8 +537,8 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
             onMouseDown={event => event.preventDefault()} onClick={() => changeTab(key)}>{label}</button>)}
         </div>
         <div className="canvas-quick">
-          <button type="button" title="撤销" onClick={() => onHistory(false)}>↶ <span>撤销</span></button>
-          <button type="button" title="重做" onClick={() => onHistory(true)}>↷ <span>重做</span></button>
+          <button type="button" title="撤销（Ctrl+Z）" aria-keyshortcuts="Control+Z" onClick={() => changeHistory(false)}>↶ <span>撤销</span></button>
+          <button type="button" title="重做（Ctrl+Y 或 Ctrl+Shift+Z）" aria-keyshortcuts="Control+Y Control+Shift+Z" onClick={() => changeHistory(true)}>↷ <span>重做</span></button>
         </div>
       </div>
       <div id="canvas-toolbar" className="canvas-tools" role="tabpanel" aria-labelledby={`canvas-tab-${tab}`}>
@@ -508,7 +562,8 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
           <button type="button" aria-expanded={panel === "size"} onClick={() => openPanel("size")}>位置与大小</button>
           <button type="button" onClick={bringToFront} disabled={active.id === pending?.id}>置顶</button>
         </>}
-        <button type="button" onClick={removeSelection}>{active ? ("text" in active ? "删除框" : "删除对象") : "删除笔迹"}</button>
+        <button type="button" title="删除选中对象（Delete）" aria-keyshortcuts="Delete"
+          onClick={removeSelection}>{active ? ("text" in active ? "删除框" : "删除对象") : "删除笔迹"}</button>
       </div>}
       {panel === "size" && active && <form className="canvas-coordinates" key={keyForSizes} onSubmit={e => {
         e.preventDefault();
@@ -538,7 +593,7 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
       {(notice || hint) && <div className="canvas-status" role="status">{notice || hint}</div>}
     </header>
     <div className="canvas-scroll" ref={view}>
-      <div className="canvas-plane" ref={plane} data-mode={tool}
+      <div className="canvas-plane" ref={plane} data-mode={tool} tabIndex={0} aria-label="画布"
         onClick={event => { if (tool === "write" && event.target === event.currentTarget) addText(canvasPoint(event.clientX, event.clientY)); }}
         onPointerDown={beginPlane} onPointerMove={event => move(event)} onPointerUp={event => move(event, true)}
         onPointerCancel={cancel} onLostPointerCapture={cancel}
@@ -548,15 +603,23 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
         {empty && tool === "write" && <p className="canvas-hint">点击画布空白处开始书写</p>}
         {visible.map(object => <div key={object.id} className="canvas-box" data-object-id={object.id} data-selected={object.id === selected}
           style={{ left: object.x, top: object.y, width: object.width, height: object.height }}
-          onFocus={() => { select(object.id); selectInk([]); }} onPointerDown={() => { select(object.id); selectInk([]); }}>
+          onFocus={() => { select(object.id); selectInk([]); }}
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            select(object.id);
+            selectInk([]);
+            if (!(event.target as HTMLElement).closest(nativeInput + ", button")) focusCanvas();
+          }}>
           <button type="button" className="box-grip" data-move-box aria-label={"text" in object ? "移动文字框" : "移动对象"}
+            tabIndex={tool === "write" || tool === "select" ? 0 : -1}
             title="拖动或用方向键移动" onPointerDown={event => beginObject(event, object, "move")}>···</button>
-          {"text" in object ? <CanvasText box={object} autoFocus={autoFocus === object.id} fontSize={fontSize}
+          {"text" in object ? <CanvasText box={object} editable={tool === "write"} autoFocus={autoFocus === object.id}
+            fontSize={fontSize}
             editorRef={node => { if (node) textFields.current.set(object.id, node); else textFields.current.delete(object.id); }}
             onFocus={() => { select(object.id); setAutoFocus(null); }}
             onBlur={element => captureSelection(object.id, element)}
             onEdit={(element, typing) => { if (!formatting.current) applyText(element, object, typing); }} />
-            : <div className="canvas-item-body"><CanvasItemBody item={object} notify={notify} onCell={(row, col, value) => {
+            : <div className="canvas-item-body" inert={tool !== "write"}><CanvasItemBody item={object} notify={notify} onCell={(row, col, value) => {
               if (object.type !== "table") return;
               const cells = object.cells.map((line, index) => index === row ? line.map((cell, column) => column === col ? value : cell) : line);
               changeObject({ ...object, cells }, true);

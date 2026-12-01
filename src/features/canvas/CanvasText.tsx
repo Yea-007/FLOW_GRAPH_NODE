@@ -41,10 +41,11 @@ export function cleanCanvasHtml(html: string) {
   return target.innerHTML;
 }
 
-export function CanvasText({ box, fontSize, editorRef, autoFocus, onFocus, onBlur, onEdit }: {
+export function CanvasText({ box, fontSize, editorRef, editable, autoFocus, onFocus, onBlur, onEdit }: {
   box: TextBox;
   fontSize: number;
   editorRef: (node: HTMLDivElement | null) => void;
+  editable: boolean;
   autoFocus: boolean;
   onFocus: () => void;
   onBlur: (element: HTMLDivElement) => void;
@@ -63,8 +64,8 @@ export function CanvasText({ box, fontSize, editorRef, autoFocus, onFocus, onBlu
     lastEdit.current = box;
   }, [box.text, box.html]);
   useLayoutEffect(() => {
-    if (autoFocus) field.current?.focus({ preventScroll: true });
-  }, [autoFocus]);
+    if (autoFocus && editable) field.current?.focus({ preventScroll: true });
+  }, [autoFocus, editable]);
 
   function save(element: HTMLDivElement) {
     lastEdit.current = readCanvasText(element);
@@ -81,7 +82,8 @@ export function CanvasText({ box, fontSize, editorRef, autoFocus, onFocus, onBlu
     aria-multiline
     aria-label="文字框正文"
     style={{ fontSize }}
-    contentEditable
+    contentEditable={editable}
+    inert={!editable}
     suppressContentEditableWarning
     onFocus={onFocus}
     onBlur={e => onBlur(e.currentTarget)}

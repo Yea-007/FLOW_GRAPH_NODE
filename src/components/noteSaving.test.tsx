@@ -136,6 +136,12 @@ async function click(label: string) {
   await act(async () => { button!.click(); });
 }
 
+async function press(key: string, modifiers: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers });
+  await act(async () => { document.activeElement!.dispatchEvent(event); });
+  return event.defaultPrevented;
+}
+
 async function advance(milliseconds: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
 }
@@ -194,7 +200,7 @@ describe("自由笔记", () => {
     });
     await click("删除框");
     expect(container.querySelector(".canvas-box")).toBeNull();
-    await click("撤销");
+    await click("撤销（Ctrl+Z）");
     expect(container.querySelector(".canvas-text")?.textContent).toBe("例题");
     expect(saveNoteStyles).not.toHaveBeenCalled();
     expect(updateNote).not.toHaveBeenCalled();
@@ -240,7 +246,7 @@ describe("自由笔记", () => {
       boxes: [expect.objectContaining({ height: 145, text: "保留内容" })],
       background: { pattern: "grid", spacing: 22 },
     }));
-    await click("撤销");
+    await click("撤销（Ctrl+Z）");
     expect(container.querySelector('button[aria-label="点阵"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(container.querySelector<HTMLElement>(".canvas-box")!.style.height).toBe("145px");
   });
@@ -270,6 +276,92 @@ describe("自由笔记", () => {
     expect(field.querySelector("span")?.style.fontWeight).toBe("bold");
     expect(field.textContent).toBe("格式");
     expect(field.querySelector("svg, img, [onclick]")).toBeNull();
+  });
+
+  test("keeps keyboard undo and redo available when they remove the focused text box", async () => {
+    vi.mocked(listNotes).mockResolvedValue([metadataFromNote(initial)]);
+    vi.mocked(getNote).mockResolvedValue(initial);
+    await mount(<MainWindow />);
+    await click("＋ 添加文字框");
+    await typeCanvas("例题");
+    expect(document.activeElement).toBe(container.querySelector(".canvas-text"));
+    await press("z", { ctrlKey: true });
+    expect(container.querySelector(".canvas-text")).toBeNull();
+    expect(document.activeElement).toBe(container.querySelector(".canvas-plane"));
+    await press("Z", { ctrlKey: true, shiftKey: true });
+    const field = container.querySelector<HTMLElement>(".canvas-text")!;
+    expect(field.textContent).toBe("例题");
+    await act(async () => field.focus());
+    expect(await press("Delete")).toBe(false);
+    expect(container.contains(field)).toBe(true);
+    await press("Escape");
+    expect(await press("Delete")).toBe(true);
+    expect(container.querySelector(".canvas-text")).toBeNull();
+    await press("z", { ctrlKey: true });
+    expect(container.querySelector(".canvas-text")?.textContent).toBe("例题");
+    await press("y", { ctrlKey: true });
+    expect(container.querySelector(".canvas-text")).toBeNull();
+  });
+
+  test("handles keyboard history for table insertion and cell edits and protects text from object deletion", async () => {
+    vi.mocked(listNotes).mockResolvedValue([metadataFromNote(initial)]);
+    vi.mocked(getNote).mockResolvedValue(initial);
+    await mount(<MainWindow />);
+    await click("插入");
+    await click("表格");
+    const form = container.querySelector<HTMLFormElement>(".canvas-panel form")!;
+    const rows = form.querySelector<HTMLInputElement>('input[name="rows"]')!;
+    await act(async () => rows.focus());
+    expect(await press("z", { ctrlKey: true })).toBe(false);
+    await act(async () => form.requestSubmit());
+    expect(document.activeElement).toBe(container.querySelector(".canvas-plane"));
+    expect(container.querySelectorAll(".canvas-item-body td")).toHaveLength(9);
+    await press("z", { ctrlKey: true });
+    expect(container.querySelector(".canvas-item-body table")).toBeNull();
+    await press("y", { ctrlKey: true });
+    const cell = container.querySelector<HTMLInputElement>(".canvas-item-body input")!;
+    await act(async () => cell.focus());
+    await type(".canvas-item-body input", "42");
+    await press("z", { ctrlKey: true });
+    expect(cell.value).toBe("");
+    expect(document.activeElement).toBe(cell);
+    await press("y", { ctrlKey: true });
+    expect(cell.value).toBe("42");
+    expect(await press("Delete")).toBe(false);
+    await press("Escape");
+    await press("Delete");
+    expect(container.querySelector(".canvas-item-body table")).toBeNull();
+    await press("z", { ctrlKey: true });
+    expect(container.querySelector<HTMLInputElement>(".canvas-item-body input")?.value).toBe("42");
+  });
+
+  test("keeps keyboard history and selection deletion available after drawing on the page", async () => {
+    vi.mocked(listNotes).mockResolvedValue([metadataFromNote(initial)]);
+    vi.mocked(getNote).mockResolvedValue(initial);
+    await mount(<MainWindow />);
+    await click("绘图");
+    await click("墨黑钢笔");
+    const plane = container.querySelector<HTMLElement>(".canvas-plane")!;
+    const pointer = (kind: string, x: number, y: number) => new PointerEvent(kind, {
+      bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX: x, clientY: y,
+    });
+    await act(async () => {
+      plane.dispatchEvent(pointer("pointerdown", 100, 120));
+      plane.dispatchEvent(pointer("pointerup", 140, 160));
+    });
+    expect(document.activeElement).toBe(plane);
+    expect(container.querySelectorAll(".canvas-ink path")).toHaveLength(1);
+    await press("z", { ctrlKey: true });
+    expect(container.querySelector(".canvas-ink path")).toBeNull();
+    await press("z", { ctrlKey: true, shiftKey: true });
+    expect(container.querySelectorAll(".canvas-ink path")).toHaveLength(1);
+    await click("选择");
+    await act(async () => plane.dispatchEvent(pointer("pointerdown", 115, 135)));
+    expect(container.querySelector(".canvas-ink rect")).toBeTruthy();
+    await press("Delete");
+    expect(container.querySelector(".canvas-ink path")).toBeNull();
+    await press("z", { ctrlKey: true });
+    expect(container.querySelectorAll(".canvas-ink path")).toHaveLength(1);
   });
 });
 

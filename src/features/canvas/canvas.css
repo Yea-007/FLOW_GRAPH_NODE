@@ -129,6 +129,7 @@
   cursor: text;
 }
 .canvas-plane[data-mode=write] { height: 100%; }
+.canvas-plane:focus-visible { outline: 2px solid var(--color-bamboo); outline-offset: -2px; }
 .canvas-plane:not([data-mode=write]) { touch-action: none; height: 100%; cursor: crosshair; }
 .canvas-plane[data-mode=select] { cursor: default; }
 .canvas-plane[data-mode=space] { cursor: ns-resize; }
