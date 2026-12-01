@@ -1,5 +1,7 @@
 # FLOW_GRAPH_NODE · 花笺
 
+FLOW_GRAPH_NODE 基于 Achilng 的花笺项目二次开发，源码按 MIT 许可证分发。[上游项目](https://github.com/Achilng/floral-notepaper) · [MIT 许可证](LICENSE)
+
 花笺支持 Windows 和 Android。可以用 Markdown 写长文，也可以把一页里的文字拆成多个框，自由移动和排列。两端都能离线使用，笔记分别保存在各自设备上。
 
 | 平台 | 本次更新 | 获取方式 |
@@ -69,7 +71,3 @@ npm run tauri build -- --target x86_64-pc-windows-msvc
 ```
 
 x64 安装包位于 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`。
-
-## 项目来源
-
-FLOW_GRAPH_NODE 基于 Achilng 的花笺项目二次开发。源码按 MIT 许可证分发。[上游项目](https://github.com/Achilng/floral-notepaper) · [MIT 许可证](LICENSE)
