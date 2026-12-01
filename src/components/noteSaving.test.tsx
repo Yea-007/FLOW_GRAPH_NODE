@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createNote, getNote, listNotes, saveGroupedNote, saveNoteStyles, updateNote } from "../features/notes/api";
+import { createNote, getNote, listNotes, reloadNoteTree, saveCanvas, saveGroupedNote, saveNoteStyles, updateNote } from "../features/notes/api";
 import { metadataFromNote } from "../features/notes/noteUtils";
 import type { Note } from "../features/notes/types";
 import { getConfig } from "../features/settings/api";
@@ -44,7 +44,9 @@ vi.mock("../features/notes/api", async (importOriginal) => ({
   createNote: vi.fn(),
   getNote: vi.fn(),
   listNotes: vi.fn(),
+  reloadNoteTree: vi.fn(),
   updateNote: vi.fn(),
+  saveCanvas: vi.fn(),
   saveGroupedNote: vi.fn(),
   saveNoteStyles: vi.fn(),
 }));
@@ -140,10 +142,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(createNote).mockReset().mockImplementation(async (request) => note("new-note", request.content, request.title));
   vi.mocked(updateNote).mockReset().mockImplementation(async (id, request) => note(id, request.content, request.title));
+  vi.mocked(saveCanvas).mockReset();
   vi.mocked(saveGroupedNote).mockReset();
   vi.mocked(saveNoteStyles).mockReset().mockResolvedValue(undefined);
   vi.mocked(getNote).mockReset();
   vi.mocked(listNotes).mockReset().mockResolvedValue([]);
+  vi.mocked(reloadNoteTree).mockReset();
   vi.mocked(getConfig).mockReset().mockResolvedValue(config);
   events.listeners.clear();
   events.close = undefined;
@@ -160,6 +164,58 @@ afterEach(async () => {
   container.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("自由笔记", () => {
+  const initial: Note = { ...note("canvas-1", "", "课堂"), kind: "canvas",
+    canvas: { version: 1, id: "canvas-1", title: "课堂", revision: 7, boxes: [] } };
+
+  test("creates, edits and saves a text box without writing a Markdown sidecar", async () => {
+    vi.mocked(listNotes).mockResolvedValue([metadataFromNote(initial)]);
+    vi.mocked(getNote).mockResolvedValue(initial);
+    vi.mocked(saveCanvas).mockImplementation(async (_id, req) => ({
+      ...initial, content: req.boxes.map(b => b.text).join("\n"), canvas: { ...initial.canvas!, boxes: req.boxes, revision: 8 }
+    }));
+    await mount(<MainWindow />);
+    await click("＋ 添加文字框");
+    await type('textarea[aria-label="文字框正文"]', "例题");
+    await click("保存");
+    expect(saveCanvas).toHaveBeenCalledExactlyOnceWith(initial.id, {
+      title: "课堂", revision: 7, boxes: [expect.objectContaining({ text: "例题", width: 240 })]
+    });
+    await click("删除框");
+    expect(container.querySelector(".canvas-box")).toBeNull();
+    await click("撤销");
+    expect(container.querySelector<HTMLTextAreaElement>(".canvas-box textarea")?.value).toBe("例题");
+    expect(saveNoteStyles).not.toHaveBeenCalled();
+    expect(updateNote).not.toHaveBeenCalled();
+  });
+
+  test("keeps the layout draft on a revision conflict and offers a copy", async () => {
+    vi.mocked(listNotes).mockResolvedValue([metadataFromNote(initial)]);
+    vi.mocked(getNote).mockResolvedValue(initial);
+    vi.mocked(saveCanvas).mockRejectedValueOnce({code: "canvasConflict", message: "修订冲突"});
+    await mount(<MainWindow />);
+    await click("＋ 添加文字框");
+    await type('textarea[aria-label="文字框正文"]', "待问");
+    await click("保存");
+    expect(container.textContent).toContain("另存为副本");
+    expect(container.querySelector<HTMLTextAreaElement>(".canvas-box textarea")?.value).toBe("待问");
+    vi.mocked(saveCanvas).mockResolvedValueOnce({ ...initial, id: "copy", title: "课堂（副本）" });
+    await click("另存为副本");
+    expect(saveCanvas).toHaveBeenLastCalledWith(null, expect.objectContaining({ title: "课堂（副本）",
+      boxes: [expect.objectContaining({ text: "待问" })] }));
+  });
+
+  test("opens a read-only summary in the small window", async () => {
+    vi.mocked(getNote).mockResolvedValue({ ...initial, content: "概念\n例题" });
+    await mount(<NotePad initialNoteId={initial.id} />);
+    expect(container.textContent).toContain("在主窗口编辑布局");
+    expect(container.textContent).toContain("概念\n例题");
+    expect(container.querySelector("textarea")).toBeNull();
+    await click("关闭");
+    expect(updateNote).not.toHaveBeenCalled();
+  });
 });
 
 describe("small-window saving", () => {
@@ -409,6 +465,76 @@ describe("main-window synchronization", () => {
   });
 });
 
+describe("main-window manual note reload", () => {
+  const reloadLabel = "重新加载此篇笔记";
+  const fresh = note("open", "磁盘上的新正文", "新标题");
+
+  async function mountOpenNote(autoSave = false) {
+    const original = note("open", "原正文", "原标题");
+    vi.mocked(listNotes).mockResolvedValue([metadataFromNote(original)]);
+    vi.mocked(getNote).mockResolvedValue(original);
+    vi.mocked(getConfig).mockResolvedValue({ ...config, noteAutoSave: autoSave });
+    await mount(<MainWindow />);
+  }
+
+  test("reloads the selected note and shows updated descendants next to the bookmark controls", async () => {
+    await mountOpenNote();
+    const child = { ...note("child", "磁盘上的子笔记"), parentId: fresh.id };
+    const grandchild = { ...note("grandchild", "磁盘上的孙笔记"), parentId: child.id };
+    vi.mocked(reloadNoteTree).mockResolvedValue({
+      note: fresh,
+      styleDocument: { content: fresh.content, ranges: [], bookmarks: [{ id: "new", name: "新书签", offset: 0 }] },
+      notes: [fresh, child, grandchild].map(metadataFromNote),
+      refreshedCount: 3,
+      unreadCount: 0,
+    });
+    const reload = container.querySelector(`[aria-label="${reloadLabel}"]`);
+    expect(reload?.previousElementSibling?.querySelector("button")?.textContent).toContain("书签");
+    await click("重新加载此篇笔记及所有子笔记");
+    expect(reloadNoteTree).toHaveBeenCalledExactlyOnceWith(fresh.id);
+    expect(container.querySelector("textarea")?.value).toBe(fresh.content);
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("已重载 3 篇");
+    await click("全部展开");
+    expect(container.querySelector('[data-note-id="grandchild"]')?.textContent).toContain(grandchild.content);
+    await click("书签");
+    expect(container.querySelector('[aria-label="当前笔记书签"]')?.textContent).toContain("新书签");
+    expect(updateNote).not.toHaveBeenCalled();
+  });
+
+  test("asks before discarding a draft and suspends auto-save while confirming", async () => {
+    await mountOpenNote(true);
+    vi.mocked(reloadNoteTree).mockResolvedValue({
+      note: fresh, styleDocument: null, notes: [metadataFromNote(fresh)], refreshedCount: 1, unreadCount: 0,
+    });
+    await type("textarea", "还没保存的正文");
+    await click("重新加载此篇笔记及所有子笔记");
+    await advance(1000);
+    expect(reloadNoteTree).not.toHaveBeenCalled();
+    expect(updateNote).not.toHaveBeenCalled();
+    await click("取消");
+    expect(container.querySelector("textarea")?.value).toBe("还没保存的正文");
+
+    await click("重新加载此篇笔记及所有子笔记");
+    await click("放弃修改并重载");
+    await advance(1000);
+    expect(container.querySelector("textarea")?.value).toBe(fresh.content);
+    expect(updateNote).not.toHaveBeenCalled();
+  });
+
+  test("keeps edits made during a pending reload", async () => {
+    await mountOpenNote();
+    const pending = deferred<Awaited<ReturnType<typeof reloadNoteTree>>>();
+    vi.mocked(reloadNoteTree).mockReturnValue(pending.promise);
+    await click("重新加载此篇笔记及所有子笔记");
+    await type("textarea", "重载期间的新输入");
+    await act(async () => {
+      pending.resolve({ note: fresh, styleDocument: null, notes: [metadataFromNote(fresh)], refreshedCount: 1, unreadCount: 0 });
+    });
+    expect(container.querySelector("textarea")?.value).toBe("重载期间的新输入");
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("已保留当前内容");
+  });
+});
+
 describe("main-window view switching", () => {
   test("keeps both panes mounted and restores the last scrolled preview line", async () => {
     const origin = note("long-note", "开头\n\n中间\n\n结尾");
@@ -457,7 +583,8 @@ describe("main-window bookmarks", () => {
     });
     await mount(<MainWindow />);
 
-    expect(container.querySelector('[title="删除笔记"]')?.nextElementSibling?.getAttribute("aria-label")).toBe("标记书签");
+    expect(container.querySelector('[aria-label="标记书签"]')?.closest("details")).toBeNull();
+    expect(container.querySelector(".note-more")?.textContent).toContain("删除笔记");
     await click("标记书签");
     const selectedLine = container.querySelector<HTMLElement>('[data-preview-line="7"]')!;
     expect(selectedLine.textContent).toContain("第二行");

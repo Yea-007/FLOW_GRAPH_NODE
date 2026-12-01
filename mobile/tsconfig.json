@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["ui.tsx", "../src/vite-env.d.ts"],
+  "references": []
+}
+

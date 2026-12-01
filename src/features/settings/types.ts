@@ -15,6 +15,7 @@ export interface AppConfig {
   tileColor: string;
   tileColorMode: TileColorMode;
   theme: ThemeOption;
+  paletteId?: "bamboo" | "sea" | "rouge";
   fontSize: number;
   surfaceFontSize: number;
 }

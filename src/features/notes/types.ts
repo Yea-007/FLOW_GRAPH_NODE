@@ -9,7 +9,26 @@ export type NoteGroupTarget =
   | { type: "named"; title: string }
   | { type: "root" };
 
+export type NoteKind = "markdown" | "canvas";
+
+export interface TextBox {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  text: string;
+}
+
+export interface CanvasFile {
+  version: number;
+  id: string;
+  title: string;
+  revision: number;
+  boxes: TextBox[];
+}
+
 export interface NoteMetadata {
+  kind?: NoteKind;
   id: string;
   title: string;
   fileName: string;
@@ -24,6 +43,7 @@ export interface NoteMetadata {
 
 export interface Note extends Omit<NoteMetadata, "preview"> {
   content: string;
+  canvas?: CanvasFile;
   styleDocument?: EditorDocument | null;
 }
 

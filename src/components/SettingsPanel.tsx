@@ -5,7 +5,7 @@ import {
   DEFAULT_TILE_COLOR,
   normalizeTileColor,
 } from "../features/settings/tileColor";
-import { applyTheme, watchSystemTheme } from "../features/settings/theme";
+import { applyPalette, applyTheme, watchSystemTheme } from "../features/settings/theme";
 import { SlidingButtonGroup } from "./SlidingButtonGroup";
 
 const tileColorModes: Array<{ value: TileColorMode; label: string }> = [
@@ -74,7 +74,7 @@ export function SettingsPanel({
       <div className="flex-1 overflow-y-auto scrollbar-hidden px-4 py-4 space-y-5">
         <section className="space-y-2">
           <label className="block text-[11px] font-body text-ink-faint">
-            主题
+            明暗模式
           </label>
           <SlidingButtonGroup
             options={themeOptions}
@@ -85,6 +85,20 @@ export function SettingsPanel({
               watchSystemTheme(v);
             }}
           />
+        </section>
+
+        <section className="space-y-2">
+          <label className="block text-[11px] font-body text-ink-faint">
+            主题配色
+          </label>
+          <div className="palette-options">
+            {([["bamboo", "竹青"], ["sea", "海盐"], ["rouge", "胭脂"]] as const).map(([id, name]) => (
+              <button key={id} type="button" data-swatch={id} aria-pressed={(config.paletteId ?? "bamboo") === id}
+                onClick={() => { applyPalette(id); setConfigValue("paletteId", id); }}>
+                <i aria-hidden="true" />{name}
+              </button>
+            ))}
+          </div>
         </section>
 
         <section className="space-y-2">

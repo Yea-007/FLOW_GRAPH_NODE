@@ -3,7 +3,7 @@ pub mod services;
 
 use services::notes::{
     default_store, read_file_base64, AppConfig, AppError, Note, NoteDropPosition, NoteGroupTarget,
-    NoteIcon, NoteMetadata, NoteReorderEntry, SaveNoteRequest, StyleDocument,
+    NoteIcon, NoteMetadata, NoteReorderEntry, ReloadedNoteTree, SaveNoteRequest, StyleDocument,
 };
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter};
@@ -21,6 +21,11 @@ fn notes_list() -> Result<Vec<NoteMetadata>, AppError> {
 #[tauri::command]
 fn notes_get(id: String) -> Result<Note, AppError> {
     default_store()?.read_note(&id)
+}
+
+#[tauri::command]
+async fn notes_reload_tree(id: String) -> Result<ReloadedNoteTree, AppError> {
+    tauri::async_runtime::spawn_blocking(move || default_store()?.reload_note_tree(&id)).await?
 }
 
 #[tauri::command]
@@ -95,6 +100,31 @@ fn notes_export_markdown(id: String, path: String) -> Result<(), AppError> {
 }
 
 #[tauri::command]
+fn notes_save_canvas(app: AppHandle, id: Option<String>, request: services::notes::CanvasRequest) -> Result<Note, AppError> {
+    let note = default_store()?.save_canvas(id.as_deref(), request)?;
+    let _ = app.emit("notes-changed", &note.id);
+    Ok(note)
+}
+
+#[tauri::command]
+fn notes_import_canvas(app: AppHandle, path: PathBuf) -> Result<Note, AppError> {
+    let note = default_store()?.import_canvas(&path)?;
+    let _ = app.emit("notes-changed", &note.id);
+    Ok(note)
+}
+
+#[tauri::command]
+fn notes_export_canvas(id: String, path: PathBuf) -> Result<(), AppError> {
+    default_store()?.export_canvas(&id, &path)
+}
+
+#[tauri::command]
+async fn open_main_note(app: AppHandle, id: String) -> Result<(), AppError> {
+    let id = uuid::Uuid::parse_str(&id).map_err(|_| AppError { code: "invalidNoteId".into(), message: "自由笔记标识无效".into() })?;
+    desktop::show_main_note(&app, Some(id))
+}
+
+#[tauri::command]
 fn config_get() -> Result<AppConfig, AppError> {
     default_store()?.load_config()
 }
@@ -149,6 +179,11 @@ pub fn run() {
             app_name,
             notes_list,
             notes_get,
+            notes_save_canvas,
+            notes_import_canvas,
+            notes_export_canvas,
+            open_main_note,
+            notes_reload_tree,
             notes_create,
             notes_update,
             notes_save_grouped,

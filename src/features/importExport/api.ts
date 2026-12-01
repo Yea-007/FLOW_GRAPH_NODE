@@ -2,6 +2,20 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { Note } from "../notes/types";
 
+const canvasFilters = [{ name: "花笺自由笔记", extensions: ["json"] }];
+
+export async function importCanvasNote(): Promise<Note | null> {
+  const path = await open({ multiple: false, directory: false, filters: canvasFilters });
+  return typeof path === "string" ? invoke("notes_import_canvas", { path }) : null;
+}
+
+export async function exportCanvasNote(note: ExportableNote): Promise<boolean> {
+  const path = await save({ defaultPath: (safeFileStem(note.title) || "自由笔记") + ".floral-canvas.json", filters: canvasFilters });
+  if (typeof path !== "string") return false;
+  await invoke("notes_export_canvas", { id: note.id, path });
+  return true;
+}
+
 const markdownFilters = [{ name: "Markdown", extensions: ["md"] }];
 
 interface ExportableNote {

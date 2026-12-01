@@ -29,6 +29,8 @@ export function normalizeTileColor(value: string | null | undefined): string {
 export function resolveSystemTileColor(): string {
   if (typeof document === "undefined") return SYSTEM_TILE_COLOR_LIGHT;
   const theme = document.documentElement.getAttribute("data-theme");
+  const paper = getComputedStyle(document.documentElement).getPropertyValue("--tile-paper").trim();
+  if (/^#[0-9a-f]{6}$/i.test(paper)) return paper;
   return theme === "dark" ? SYSTEM_TILE_COLOR_DARK : SYSTEM_TILE_COLOR_LIGHT;
 }
 

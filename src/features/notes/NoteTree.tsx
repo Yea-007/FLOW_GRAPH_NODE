@@ -287,12 +287,13 @@ export function NoteTree({
               >
                 {icon?.type === "image"
                   ? <img src={`data:image/png;base64,${icon.value}`} alt="" draggable={false} className="size-[17px] rounded-sm" />
-                  : <span aria-hidden="true">{icon?.value ?? (folderIds.has(note.id) ? "📁" : "📄")}</span>}
+                  : <span aria-hidden="true">{icon?.value ?? (folderIds.has(note.id) ? "📁" : note.kind === "canvas" ? "▦" : "📄")}</span>}
               </button>
 
               <button
                 type="button"
                 title={title}
+                aria-description={note.kind === "canvas" ? "自由笔记" : "Markdown"}
                 className={`min-w-0 flex-1 cursor-pointer truncate text-left font-body text-[13px] ${
                   isSelected ? "font-semibold text-bamboo" : "text-ink"
                 }`}

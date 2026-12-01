@@ -16,6 +16,7 @@ import {
   getDisplayTitle,
   metadataFromNote,
 } from "../features/notes/noteUtils";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -275,7 +276,7 @@ export function NotePad({
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme"],
+      attributeFilter: ["data-theme", "data-palette"],
     });
     return () => observer.disconnect();
   }, [tileColorMode, tileColorRaw]);
@@ -317,6 +318,7 @@ export function NotePad({
 
   const saveNote = useCallback(async () => {
     const draft = draftRef.current;
+    if (draft.savedNote?.kind === "canvas") return draft.savedNote;
     const revision = draft.revision;
     const request = { title: draft.title, content: draft.content };
     const destination = draft.group;
@@ -596,6 +598,24 @@ export function NotePad({
   const parent = group.type === "existing" ? notes.find((note) => note.id === group.id) : undefined;
   const groupTitle = group.type === "named" ? group.title : parent ? getDisplayTitle(parent) : null;
 
+  const canvasId = draftRef.current.savedNote?.kind === "canvas" ? editingNoteId : null;
+  useEffect(() => {
+    if (!canvasId) return;
+    let latest = 0;
+    let active = true;
+    const unlisten = listen<string>("notes-changed", async ({ payload }) => {
+      if (payload !== canvasId) return;
+      const request = ++latest;
+      try {
+        const note = await getNote(canvasId);
+        if (active && request === latest && draftRef.current.noteId === canvasId) applyNote(note);
+      } catch (error) { if (active) setErrorMessage(getErrorMessage(error)); }
+    });
+    return () => { active = false; void unlisten.then(fn => fn()); };
+  }, [canvasId, applyNote]);
+  const editLayout = canvasId && <button className="canvas-open" onClick={() => {
+    void invoke("open_main_note", { id: canvasId }).catch(e => setErrorMessage(getErrorMessage(e)));
+  }}>在主窗口编辑布局</button>;
   const isTile = surfaceMode === "tile";
   const tileNoteId = editingNoteId ?? initialNoteId ?? "";
   const tileTitle = title.trim();
@@ -619,6 +639,7 @@ export function NotePad({
           data-note-id={tileNoteId}
           onMouseDown={handleDrag}
         >
+          {editLayout}
           <SurfaceResizeHandles />
         </Tile>
       ) : (
@@ -661,6 +682,7 @@ export function NotePad({
                   type="button"
                   onClick={() => mode === "group" ? setMode("new") : openGroupPicker()}
                   disabled={isClosing}
+                  hidden={!!canvasId}
                   aria-expanded={mode === "group"}
                   title={groupTitle ? `当前分组：${groupTitle}` : "选择或新建分组"}
                   className={`relative px-2.5 py-1.5 text-[13px] rounded-t-lg transition-all duration-200 cursor-pointer ${mode === "group" ? "text-bamboo font-medium" : "text-ink-ghost hover:text-ink-faint"}`}
@@ -715,7 +737,9 @@ export function NotePad({
 
             <div className="mx-4 mt-1 h-px bg-paper-deep/50" />
 
-            {mode === "new" ? (
+            {mode === "new" && canvasId ? (
+              <div className="free-summary"><h2>{title || "自由笔记"}</h2><p>{content}</p>{editLayout}{errorMessage && <p role="alert">{errorMessage}</p>}</div>
+            ) : mode === "new" ? (
               <div
                 data-pad-editor-body="true"
                 className="px-4 pt-3 pb-2 flex flex-col flex-1 min-h-0"

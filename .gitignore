@@ -23,3 +23,9 @@ Desktop.ini
 
 ## Local backups
 /backups/
+
+# Android release identity and local build/test artifacts
+/mobile/.signing/
+/mobile/.test/
+/mobile/.build/
+/mobile/out/

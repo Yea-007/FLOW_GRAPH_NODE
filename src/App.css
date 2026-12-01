@@ -37,6 +37,59 @@
   --color-danger-bg: rgba(220, 38, 38, 0.15);
 }
 
+/* Palette surfaces are also used by detached windows and system-colored tiles. */
+:root[data-palette="sea"], [data-swatch="sea"] {
+  --color-paper:#edf4f6; --color-paper-warm:#e0ebef; --color-paper-deep:#c7d9df;
+  --color-cloud:#fbfdfe; --color-ink:#192e37; --color-ink-soft:#344c56;
+  --color-ink-faint:#536973; --color-ink-ghost:#657780;
+  --color-bamboo:#21657a; --color-bamboo-light:#348398; --color-bamboo-mist:#d6ebef; --tile-paper:#edf4f6;
+}
+:root[data-palette="rouge"], [data-swatch="rouge"] {
+  --color-paper:#fbf0ed; --color-paper-warm:#f4e4df; --color-paper-deep:#e5cdc7;
+  --color-cloud:#fffaf8; --color-ink:#382524; --color-ink-soft:#583c3d;
+  --color-ink-faint:#755958; --color-ink-ghost:#826b68;
+  --color-bamboo:#934652; --color-bamboo-light:#aa5965; --color-bamboo-mist:#f5dfe0; --tile-paper:#fbf0ed;
+}
+:root[data-theme="dark"][data-palette="sea"], :root[data-theme="dark"] [data-swatch="sea"] {
+  --color-paper:#1b2b32; --color-paper-warm:#233840; --color-paper-deep:#344c55;
+  --color-cloud:#152229; --color-ink:#e0edef; --color-ink-soft:#cbdde1;
+  --color-ink-faint:#acbec4; --color-ink-ghost:#90a8b0;
+  --color-bamboo:#84ccdc; --color-bamboo-light:#a5e1e7; --color-bamboo-mist:#28434d; --tile-paper:#1b2b32;
+}
+:root[data-theme="dark"][data-palette="rouge"], :root[data-theme="dark"] [data-swatch="rouge"] {
+  --color-paper:#312528; --color-paper-warm:#403034; --color-paper-deep:#533d41;
+  --color-cloud:#281f21; --color-ink:#f6e7e5; --color-ink-soft:#e4cecd;
+  --color-ink-faint:#c7adad; --color-ink-ghost:#b79b9d;
+  --color-bamboo:#efabb4; --color-bamboo-light:#f8c3c8; --color-bamboo-mist:#51353d; --tile-paper:#312528;
+}
+[data-swatch="bamboo"] { --color-paper:#f6f3ec; --color-bamboo:#2d5a3d; --color-ink:#26382b; }
+:root[data-theme="dark"] [data-swatch="bamboo"] { --color-paper:#222120; --color-bamboo:#4faa70; --color-ink:#e5e1da; }
+.palette-options { display:grid; grid-template-columns:repeat(3,1fr); gap:7px; }
+.palette-options button { border-radius:8px; padding:8px; border:1px solid var(--color-paper-deep); background:var(--color-paper); color:var(--color-ink); font-size:12px; cursor:pointer; }
+.palette-options button[aria-pressed=true] { outline:2px solid var(--color-bamboo); outline-offset:-2px; }
+.palette-options i { display:inline-block; width:12px; height:12px; background:var(--color-bamboo); border-radius:50%; vertical-align:-2px; margin-right:6px; }
+.library-heading,.library-footer,.library-create { display:flex; align-items:center; justify-content:space-between; }
+.library-heading { padding:22px 16px 12px; }
+.library-heading h2 { color:var(--color-ink); font:600 22px var(--font-display); }
+.library-heading span,.document-type { color:var(--color-ink-faint); font-size:12px; }
+.library-create { gap:6px; padding:0 12px; }
+.library-create button { flex:1; background:var(--color-bamboo-mist); color:var(--color-bamboo); font-size:12px; font-weight:600; padding:7px 0; border-radius:6px; cursor:pointer; }
+.library-create b { margin-right:3px; }
+.library-footer { margin-top:auto; padding:8px 12px; border-top:1px solid var(--color-paper-deep); gap:6px; }
+.library-footer button,.library-footer summary,.conflict-banner button { cursor:pointer; font-size:12px; padding:5px 8px; border-radius:5px; }
+.library-footer details { position:relative; }
+.library-footer details div { display:grid; position:absolute; bottom:100%; left:0; min-width:125px; z-index:30; padding:4px; border:1px solid var(--color-paper-deep); background:var(--color-cloud); border-radius:8px; }
+.library-footer button:hover,.library-footer summary:hover { background:var(--color-paper-warm); }
+.note-more { position:relative; font-size:12px; }
+.note-more summary { cursor:pointer; padding:4px 7px; color:var(--color-ink-faint); }
+.note-more > div { position:absolute; top:100%; left:0; display:grid; z-index:40; min-width:136px; padding:4px; background:var(--color-cloud); border:1px solid var(--color-paper-deep); border-radius:8px; box-shadow:0 4px 14px var(--color-shadow); }
+.note-more button { text-align:left; padding:6px 9px; cursor:pointer; border-radius:4px; }
+.note-more button:hover { background:var(--color-paper-warm); }
+.note-more button:disabled { opacity:.45; }
+.conflict-banner { padding:8px 16px; font-size:13px; background:var(--color-paper-warm); }
+.conflict-banner button { color:var(--color-bamboo); text-decoration:underline; }
+:where(button,summary,input,textarea,select):focus-visible { outline:2px solid var(--color-bamboo); outline-offset:-2px; }
+
 /* Theme transition — applied briefly during theme switch for a uniform crossfade */
 html.theme-transition,
 html.theme-transition *,

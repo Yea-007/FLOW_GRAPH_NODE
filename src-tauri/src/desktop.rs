@@ -369,17 +369,23 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) -> Result<(), Box<dyn Error
 }
 
 fn show_main_window(app: &AppHandle) -> Result<(), AppError> {
+    show_main_note(app, None)
+}
+
+pub(crate) fn show_main_note(app: &AppHandle, note_id: Option<Uuid>) -> Result<(), AppError> {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         window.unminimize()?;
         window.show()?;
         window.set_focus()?;
+        if let Some(id) = note_id { app.emit_to(MAIN_WINDOW_LABEL, "open-main-note", id.to_string())?; }
         return Ok(());
     }
 
+    let url = note_id.map_or_else(|| "index.html".to_owned(), |id| format!("index.html?view=main&noteId={id}"));
     open_or_focus_window(
         app,
         MAIN_WINDOW_LABEL,
-        "index.html".to_string(),
+        url,
         "花笺",
         1180.0,
         760.0,
@@ -390,6 +396,10 @@ fn show_main_window(app: &AppHandle) -> Result<(), AppError> {
         true,
         None,
     )?;
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        window.show()?;
+        window.set_focus()?;
+    }
     Ok(())
 }
 
@@ -929,6 +939,7 @@ mod tests {
             tile_color: "#f6f3ec".into(),
             tile_color_mode: "system".into(),
             theme: "light".into(),
+            palette_id: "bamboo".into(),
             font_size: 14,
             surface_font_size: 14,
         };
@@ -943,6 +954,7 @@ mod tests {
             tile_color: "#efe8dc".into(),
             tile_color_mode: "custom".into(),
             theme: "dark".into(),
+            palette_id: "sea".into(),
             font_size: 16,
             surface_font_size: 16,
         };

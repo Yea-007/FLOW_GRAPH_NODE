@@ -5,7 +5,7 @@ import { MainWindow } from "./components/MainWindow";
 import { NotePad } from "./components/NotePad";
 import { TileShowcase } from "./components/TileShowcase";
 import { getConfig } from "./features/settings/api";
-import { applyTheme, watchSystemTheme } from "./features/settings/theme";
+import { applyPalette, applyTheme, watchSystemTheme } from "./features/settings/theme";
 import type { AppConfig, ThemeOption } from "./features/settings/types";
 import { getInitialRoute } from "./features/windows/windowRoutes";
 import { listen } from "@tauri-apps/api/event";
@@ -19,6 +19,7 @@ function App() {
     getConfig()
       .then((config) => {
         const theme = (config.theme || "system") as ThemeOption;
+        applyPalette(config.paletteId);
         applyTheme(theme);
         cleanup = watchSystemTheme(theme);
       })
@@ -28,6 +29,7 @@ function App() {
 
   useEffect(() => {
     const unlisten = listen<AppConfig>("config-changed", (event) => {
+      applyPalette(event.payload.paletteId);
       const theme = (event.payload.theme || "system") as ThemeOption;
       applyTheme(theme);
       watchSystemTheme(theme);
@@ -41,7 +43,7 @@ function App() {
     <ContextMenuProvider>
       <div className="h-screen font-body text-ink overflow-hidden">
         {activeView === "main" ? (
-          <MainWindow />
+          <MainWindow initialNoteId={route.noteId} />
         ) : activeView === "notepad" ? (
           <NotePad initialNoteId={route.noteId} />
         ) : (

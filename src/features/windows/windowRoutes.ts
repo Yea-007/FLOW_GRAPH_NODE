@@ -16,5 +16,6 @@ export function routeFromSearch(search: string): AppRoute {
 
   if (view === "notepad") return noteId ? { view, noteId } : { view };
   if (view === "tile") return noteId ? { view, noteId } : { view };
+  if (view === "main" && noteId) return { view, noteId };
   return { view: "main" };
 }

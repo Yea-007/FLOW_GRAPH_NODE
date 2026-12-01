@@ -1,11 +1,12 @@
 {
   "name": "floral-notepaper",
   "private": true,
-  "version": "1.0.5",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:android": "python -X utf8 mobile/build.py",
     "test": "vitest run",
     "preview": "vite preview",
     "tauri": "tauri"
@@ -16,13 +17,13 @@
     "@tauri-apps/plugin-opener": "^2",
     "chroma-js": "^3.2.0",
     "katex": "^0.17.0",
+    "mdast-util-from-markdown": "^2.0.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
-    "remark-math": "^6.0.0",
-    "mdast-util-from-markdown": "^2.0.3"
+    "remark-math": "^6.0.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.2.4",
@@ -32,6 +33,7 @@
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",
     "happy-dom": "^21.0.4",
+    "qrcode-generator": "^1.4.4",
     "tailwindcss": "^4.2.4",
     "typescript": "~5.8.3",
     "vite": "^7.0.4",

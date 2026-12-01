@@ -1,8 +1,10 @@
+mod canvas;
+pub use canvas::{CanvasFile, CanvasRequest};
 use base64::Engine;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     env, fmt, fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
@@ -35,6 +37,8 @@ pub struct AppConfig {
     pub tile_color_mode: String,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_palette")]
+    pub palette_id: String,
     #[serde(default = "default_font_size")]
     pub font_size: u32,
     #[serde(default = "default_surface_font_size")]
@@ -61,6 +65,8 @@ pub enum NoteGroupTarget {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteMetadata {
+    #[serde(default)]
+    pub kind: NoteKind,
     pub id: String,
     pub title: String,
     pub file_name: String,
@@ -79,6 +85,9 @@ pub struct NoteMetadata {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
+    pub kind: NoteKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<CanvasFile>,
     pub id: String,
     pub title: String,
     pub file_name: String,
@@ -94,9 +103,29 @@ pub struct Note {
     pub icon: Option<NoteIcon>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReloadedNoteTree {
+    pub note: Note,
+    pub style_document: Option<StyleDocument>,
+    pub notes: Vec<NoteMetadata>,
+    pub refreshed_count: usize,
+    pub unread_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoteKind {
+    #[default]
+    Markdown,
+    Canvas,
+}
+
 impl NoteMetadata {
     fn into_note(self, content: String) -> Note {
         Note {
+            kind: self.kind,
+            canvas: None,
             id: self.id,
             title: self.title,
             file_name: self.file_name,
@@ -302,7 +331,9 @@ impl NoteStore {
     pub fn list_notes(&self) -> Result<Vec<NoteMetadata>, AppError> {
         let _guard = lock_note_writes()?;
         self.ensure_storage()?;
-        let mut metadata = self.load_metadata()?.notes;
+        let mut file = self.load_metadata()?;
+        self.reconcile_canvas_index(&mut file)?;
+        let mut metadata = file.notes;
         metadata.retain(|note| self.note_path(&note.file_name).exists());
         metadata.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
         Ok(metadata)
@@ -312,8 +343,56 @@ impl NoteStore {
         let _guard = lock_note_writes()?;
         self.ensure_storage()?;
         let metadata = self.find_metadata(id)?;
-        let content = fs::read_to_string(self.note_path(&metadata.file_name))?;
-        Ok(metadata.into_note(content))
+        let path = self.note_path(&metadata.file_name);
+        Self::read_document(metadata, &path)
+    }
+
+    pub fn reload_note_tree(&self, id: &str) -> Result<ReloadedNoteTree, AppError> {
+        let _guard = lock_note_writes()?;
+        self.ensure_storage()?;
+        let mut notes = self.load_metadata()?.notes;
+        let notes_dir = self.notes_dir()?;
+        let mut subtree: HashSet<_> = Self::collect_descendant_ids(&notes, id).into_iter().collect();
+        subtree.insert(id.to_owned());
+
+        let mut note = None;
+        let mut refreshed_count = 0;
+        let mut unread_count = 0;
+        for metadata in notes.iter_mut().filter(|note| subtree.contains(&note.id)) {
+            let path = notes_dir.join(&metadata.file_name);
+            let mut loaded = match Self::read_document(metadata.clone(), &path) {
+                Ok(loaded) => loaded,
+                Err(error) if metadata.id == id => return Err(error.into()),
+                Err(_) => {
+                    unread_count += 1;
+                    continue;
+                }
+            };
+            metadata.title = loaded.title.clone();
+            metadata.word_count = count_words(&loaded.content);
+            metadata.preview = preview(&loaded.content);
+            if let Ok(modified) = fs::metadata(&path).and_then(|file| file.modified()) {
+                metadata.updated_at = metadata.updated_at.max(DateTime::<Utc>::from(modified));
+            }
+            refreshed_count += 1;
+            if metadata.id == id {
+                loaded.updated_at = metadata.updated_at;
+                loaded.word_count = metadata.word_count;
+                note = Some(loaded);
+            }
+        }
+
+        let note = note.ok_or_else(|| AppError::not_found(format!("Note {id} was not found")))?;
+        let style_document = if note.kind == NoteKind::Markdown { self.read_style_file(id)? } else { None };
+        notes.retain(|note| notes_dir.join(&note.file_name).exists());
+        notes.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+        Ok(ReloadedNoteTree {
+            note,
+            style_document,
+            notes,
+            refreshed_count,
+            unread_count,
+        })
     }
 
     pub fn create_note(&self, request: SaveNoteRequest) -> Result<Note, AppError> {
@@ -350,6 +429,9 @@ impl NoteStore {
             })
             .transpose()?;
         let previous = index.map(|index| metadata_file.notes[index].clone());
+        if previous.as_ref().is_some_and(|note| note.kind == NoteKind::Canvas) {
+            return Err(AppError::new("wrongType", "自由笔记需要使用布局编辑器保存"));
+        }
         let (parent_id, new_group) = match group {
             Some(target) => self.resolve_note_group(&metadata_file.notes, &notes_dir, id, target)?,
             None => {
@@ -367,6 +449,7 @@ impl NoteStore {
         let id = id.map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().to_string());
         let now = Utc::now();
         let note = NoteMetadata {
+            kind: NoteKind::Markdown,
             file_name: self.file_name_for(&id, &request.title),
             id,
             title: request.title,
@@ -444,6 +527,7 @@ impl NoteStore {
                         let id = Uuid::new_v4().to_string();
                         let now = Utc::now();
                         let group = NoteMetadata {
+                            kind: NoteKind::Markdown,
                             file_name: self.file_name_for(&id, title),
                             id,
                             title: title.to_owned(),
@@ -480,11 +564,19 @@ impl NoteStore {
     }
 
     fn collect_descendant_ids(notes: &[NoteMetadata], parent_id: &str) -> Vec<String> {
-        let mut ids = Vec::new();
+        let mut children = HashMap::<&str, Vec<&str>>::new();
         for note in notes {
-            if note.parent_id.as_deref() == Some(parent_id) {
-                ids.push(note.id.clone());
-                ids.extend(Self::collect_descendant_ids(notes, &note.id));
+            if let Some(parent) = note.parent_id.as_deref() {
+                children.entry(parent).or_default().push(&note.id);
+            }
+        }
+        let mut ids = Vec::new();
+        let mut visited = HashSet::from([parent_id]);
+        let mut pending: Vec<_> = children.get(parent_id).into_iter().flatten().rev().copied().collect();
+        while let Some(id) = pending.pop() {
+            if visited.insert(id) {
+                ids.push(id.to_owned());
+                pending.extend(children.get(id).into_iter().flatten().rev().copied());
             }
         }
         ids
@@ -605,6 +697,10 @@ impl NoteStore {
     /// callers can surface the conflict without discarding formatting data.
     pub fn read_note_styles(&self, id: &str) -> Result<Option<StyleDocument>, AppError> {
         self.find_metadata(id)?;
+        self.read_style_file(id)
+    }
+
+    fn read_style_file(&self, id: &str) -> Result<Option<StyleDocument>, AppError> {
         let path = self.style_path(id)?;
         if !path.exists() { return Ok(None); }
         Ok(Some(serde_json::from_str(&fs::read_to_string(path)?)?))
@@ -668,6 +764,7 @@ impl NoteStore {
 
     pub fn export_markdown_file(&self, id: &str, path: &Path) -> Result<(), AppError> {
         let note = self.read_note(id)?;
+        if note.kind == NoteKind::Canvas { return Err(AppError::new("wrongType", "请导出自由笔记格式")); }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -687,6 +784,7 @@ impl NoteStore {
             tile_color: default_tile_color(),
             tile_color_mode: default_tile_color_mode(),
             theme: default_theme(),
+            palette_id: default_palette(),
             font_size: default_font_size(),
             surface_font_size: default_surface_font_size(),
         }
@@ -701,9 +799,6 @@ impl NoteStore {
         self.ensure_base_dir()?;
         let config = self.load_config()?;
         fs::create_dir_all(&config.notes_dir)?;
-        if !self.metadata_path().exists() {
-            self.save_metadata(&MetadataFile::default())?;
-        }
         Ok(())
     }
 
@@ -790,6 +885,7 @@ impl NoteStore {
                 .unwrap_or_else(|_| Utc::now());
 
             notes.push(NoteMetadata {
+                kind: NoteKind::Markdown,
                 id,
                 title,
                 file_name,
@@ -803,7 +899,9 @@ impl NoteStore {
             });
         }
 
-        Ok(MetadataFile { notes })
+        let mut file = MetadataFile { notes };
+        self.scan_canvas_files(&mut file)?;
+        Ok(file)
     }
 }
 
@@ -838,9 +936,12 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), AppErro
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let temp_path = path.with_extension("json.tmp");
+    let temp_path = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
     fs::write(&temp_path, serde_json::to_string_pretty(value)?)?;
-    fs::rename(temp_path, path)?;
+    if let Err(error) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(temp_path);
+        return Err(error.into());
+    }
     Ok(())
 }
 
@@ -982,6 +1083,8 @@ fn default_tile_color_mode() -> String {
     "system".into()
 }
 
+fn default_palette() -> String { "bamboo".into() }
+
 fn default_theme() -> String {
     "system".into()
 }
@@ -1003,6 +1106,49 @@ mod tests {
     use super::*;
     use std::{fs, path::PathBuf};
 
+    #[test]
+    fn canvas_round_trip_conflicts_and_mixed_library_recovery() {
+        let store = NoteStore::new(test_root("canvas-round-trip"));
+        let parent = store.create_note(SaveNoteRequest { title: "讲义".into(), content: "# 讲义".into(), parent_id: None }).unwrap();
+        let request = |revision| serde_json::from_value(serde_json::json!({
+            "title": "课堂", "revision": revision, "parentId": parent.id, "boxes": [
+              {"id":"a","x":360,"y":20,"width":240,"text":"例题"},
+              {"id":"b","x":10,"y":20,"width":120,"text":"概念"},
+              {"id":"c","x":20,"y":120,"width":240,"text":"待问"}
+            ]
+        })).unwrap();
+        let created = store.save_canvas(None, request(None::<u64>)).unwrap();
+        assert_eq!(created.content, "概念\n例题\n待问");
+        assert_eq!(created.parent_id.as_deref(), Some(parent.id.as_str()));
+        let edited = store.save_canvas(Some(&created.id), request(Some(1))).unwrap();
+        assert_eq!(edited.canvas.as_ref().unwrap().revision, 2);
+        assert_eq!(store.save_canvas(Some(&edited.id), request(Some(1))).unwrap_err().code, "canvasConflict");
+        assert!(store.update_note(&edited.id, SaveNoteRequest { title: String::new(), content: String::new(), parent_id: None }).is_err());
+        let loaded = store.reload_note_tree(&parent.id).unwrap();
+        assert_eq!(loaded.refreshed_count, 2);
+        assert_eq!(store.read_note(&edited.id).unwrap().canvas, edited.canvas);
+        let export = store.base_dir().join("export.json");
+        store.export_canvas(&edited.id, &export).unwrap();
+        let copy = store.import_canvas(&export).unwrap();
+        assert_ne!(copy.id, edited.id);
+        assert_eq!(copy.canvas.unwrap().boxes, edited.canvas.as_ref().unwrap().boxes);
+        let mut metadata = store.load_metadata().unwrap();
+        metadata.notes.retain(|n| n.id != edited.id);
+        store.save_metadata(&metadata).unwrap();
+        assert!(store.list_notes().unwrap().iter().any(|n| n.id == edited.id && n.title == "课堂"));
+        fs::remove_file(store.metadata_path()).unwrap();
+        assert_eq!(store.list_notes().unwrap().len(), 3);
+        assert_eq!(store.read_note(&edited.id).unwrap().content, edited.content);
+        let path = store.note_path(&edited.file_name);
+        let mut future = edited.canvas.unwrap();
+        future.version = 2;
+        write_json_atomic(&path, &future).unwrap();
+        assert_eq!(store.read_note(&edited.id).unwrap_err().code, "unsupportedVersion");
+        assert!(store.save_canvas(Some(&edited.id), request(Some(2))).is_err());
+        assert_eq!(serde_json::from_slice::<CanvasFile>(&fs::read(path).unwrap()).unwrap(), future);
+        assert_eq!(store.read_note(&parent.id).unwrap().content, "# 讲义");
+    }
+
     fn test_root(name: &str) -> PathBuf {
         let base = std::env::var_os("FLORAL_NOTEPAPER_TEST_TEMP_DIR")
             .map(PathBuf::from)
@@ -1013,6 +1159,47 @@ mod tests {
         }
         fs::create_dir_all(&root).expect("create test root");
         root
+    }
+
+    #[test]
+    fn reloads_external_changes_in_the_selected_branch_from_disk() {
+        let store = NoteStore::new(test_root("reload-note-tree"));
+        let create = |title: &str, parent_id: Option<&str>| {
+            store.create_note(SaveNoteRequest {
+                title: title.into(),
+                content: "原正文".into(),
+                parent_id: parent_id.map(str::to_owned),
+            }).unwrap()
+        };
+        let root = create("当前笔记", None);
+        let child = create("子笔记", Some(&root.id));
+        let grandchild = create("孙笔记", Some(&child.id));
+        let unread = create("读取失败的子笔记", Some(&root.id));
+        let unrelated = create("其他笔记", None);
+        let styles = StyleDocument {
+            content: root.content.clone(),
+            ranges: Vec::new(),
+            bookmarks: vec![NoteBookmark { id: "first".into(), name: "开头".into(), offset: 0 }],
+        };
+        store.save_note_styles(&root.id, styles.clone()).unwrap();
+        fs::write(store.note_path(&root.file_name), "新正文").unwrap();
+        fs::write(store.note_path(&child.file_name), "新子笔记").unwrap();
+        fs::write(store.note_path(&grandchild.file_name), "新孙笔记").unwrap();
+        fs::write(store.note_path(&unread.file_name), [0xff]).unwrap();
+        fs::write(store.note_path(&unrelated.file_name), "其他改动").unwrap();
+
+        let result = store.reload_note_tree(&root.id).unwrap();
+        assert_eq!(result.note.content, "新正文");
+        assert_eq!(result.style_document, Some(styles));
+        assert_eq!(result.refreshed_count, 3);
+        assert_eq!(result.unread_count, 1);
+        let preview = |id: &str| {
+            result.notes.iter().find(|note| note.id == id).unwrap().preview.as_str()
+        };
+        assert_eq!(preview(&child.id), "新子笔记");
+        assert_eq!(preview(&grandchild.id), "新孙笔记");
+        assert_eq!(preview(&unrelated.id), "原正文");
+        assert_eq!(store.read_note_content(&root.id).unwrap(), "新正文");
     }
 
     #[test]
@@ -1288,6 +1475,7 @@ mod tests {
             tile_color: "#efe8dc".into(),
             tile_color_mode: "custom".into(),
             theme: "dark".into(),
+            palette_id: default_palette(),
             font_size: 16,
             surface_font_size: 16,
         };

@@ -1,0 +1,22 @@
+.canvas-editor { display:flex; flex:1; min-width:0; flex-direction:column; min-height:0; }
+.canvas-tools,.canvas-coordinates { display:flex; align-items:center; gap:6px; padding:8px 18px; flex-wrap:wrap; border-bottom:1px solid var(--color-paper-deep); }
+.canvas-tools button,.canvas-coordinates button,.canvas-open { font-size:12px; cursor:pointer; padding:4px 9px; border-radius:5px; }
+.canvas-tools button:hover,.canvas-coordinates button:hover { background:var(--color-paper-warm); }
+.canvas-tools .primary-action,.canvas-open { background:var(--color-bamboo-mist); color:var(--color-bamboo); }
+.canvas-coordinates label { display:flex; align-items:center; gap:5px; font-size:12px; }
+.canvas-coordinates input { width:75px; padding:3px; border:1px solid var(--color-paper-deep); }
+.canvas-scroll { overflow:auto; flex:1; min-height:0; background:var(--color-paper); }
+.canvas-plane { position:relative; isolation:isolate; width:100%; height:100%; cursor:text; background-image:radial-gradient(color-mix(in srgb,var(--color-ink-ghost) 24%,transparent) 1px,transparent 1px); background-size:20px 20px; }
+.canvas-hint { position:absolute; top:42%; width:100%; pointer-events:none; text-align:center; font-size:14px; color:var(--color-ink-faint); }
+.canvas-box { position:absolute; border:1px solid transparent; border-radius:5px; padding:13px 8px 4px; background:var(--color-paper); }
+.canvas-box:hover,.canvas-box:focus-within,.canvas-box[data-selected=true] { border-color:var(--color-bamboo); background:var(--color-cloud); }
+.canvas-box textarea { width:100%; display:block; overflow:hidden; line-height:1.6; color:var(--color-ink); min-height:1.6em; }
+.box-grip,.box-width { position:absolute; touch-action:none; opacity:0; }
+.box-grip { left:0; right:0; top:0; height:13px; line-height:8px; cursor:grab; background:var(--color-bamboo-mist); color:var(--color-bamboo); }
+.box-width { right:-4px; top:13px; bottom:0; width:9px; cursor:ew-resize; }
+.canvas-box:hover button,.canvas-box:focus-within button,.canvas-box[data-selected=true] button { opacity:1; }
+[data-surface-mode="tile"] > .canvas-open { position:absolute; bottom:10px; right:10px; z-index:2; }
+[data-surface-mode="tile"]:has(> .canvas-open) > div:first-child { padding-bottom:44px; }
+.free-summary { padding:12px 16px; min-height:0; overflow:auto; }
+.free-summary h2 { font-weight:600; margin-bottom:6px; }
+.free-summary p { white-space:pre-wrap; margin-bottom:10px; }

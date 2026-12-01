@@ -24,6 +24,7 @@ export function countNoteChars(content: string): number {
 
 export function metadataFromNote(note: Note): NoteMetadata {
   return {
+    kind: note.kind,
     id: note.id,
     title: note.title,
     fileName: note.fileName,

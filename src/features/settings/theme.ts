@@ -1,5 +1,9 @@
 import type { ThemeOption } from "./types";
 
+export function applyPalette(id?: string): void {
+  document.documentElement.dataset.palette = id === "sea" || id === "rouge" ? id : "bamboo";
+}
+
 function resolveTheme(option: ThemeOption): "light" | "dark" {
   if (option === "system") {
     return window.matchMedia("(prefers-color-scheme: dark)").matches

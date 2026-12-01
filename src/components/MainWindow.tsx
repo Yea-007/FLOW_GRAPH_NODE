@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
-import { exportMarkdownNote, importMarkdownNote } from "../features/importExport/api";
+import { CanvasEditor } from "../features/canvas/CanvasEditor";
+import type { NoteKind, TextBox } from "../features/notes/types";
+import { exportCanvasNote, importCanvasNote, exportMarkdownNote, importMarkdownNote } from "../features/importExport/api";
 import { MarkdownPreview } from "../features/markdown/MarkdownPreview";
 import { resolvePreviewEdit, type PreviewEdit } from "../features/markdown/previewEditing";
 import { migrateLegacyStyles, type EditorDocument } from "../features/markdown/documentModel";
@@ -25,9 +27,11 @@ import {
   getNote,
   listNotes,
   moveNote,
+  reloadNoteTree,
   setNoteIcon,
   updateNote,
   saveNoteStyles,
+  saveCanvas,
 } from "../features/notes/api";
 import type { Note, NoteDropPosition, NoteIcon, NoteMetadata } from "../features/notes/types";
 import {
@@ -59,6 +63,12 @@ import {
 } from "../features/windows/controls";
 
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
+
+type ReloadState =
+  | { id: string; phase: "confirm" | "loading" }
+  | { id: string; phase: "complete"; message: string; warning: boolean };
+
+interface WorkspaceDocument extends EditorDocument { boxes?: TextBox[] }
 
 interface NoteMenuState {
   x: number;
@@ -255,11 +265,13 @@ function applyHeading(textarea: HTMLTextAreaElement, level: string, setContent: 
 }
 
 interface MainWindowProps {
+  initialNoteId?: string;
   initialSettingsOpen?: boolean;
   initialConfig?: AppConfig;
 }
 
 export function MainWindow({
+  initialNoteId,
   initialSettingsOpen = false,
   initialConfig = undefined,
 }: MainWindowProps = {}) {
@@ -270,6 +282,8 @@ export function MainWindow({
   const [content, setContent] = useState("");
   const [title, setTitle] = useState("");
   const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [reloadState, setReloadState] = useState<ReloadState | null>(null);
+  const reloadRequestRef = useRef<{ id: string } | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -283,9 +297,7 @@ export function MainWindow({
   const [savedNotesDir, setSavedNotesDir] = useState<string | null>(
     initialConfig?.notesDir ?? null,
   );
-  const [noteTransitionKey, setNoteTransitionKey] = useState(0);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
-  const [deleteExiting, setDeleteExiting] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const lines = useMemo(() => sourceLines(content), [content]);
@@ -296,7 +308,10 @@ export function MainWindow({
   const [bookmarks, setBookmarks] = useState<NoteBookmark[]>(emptyBookmarks);
   const [markingBookmark, setMarkingBookmark] = useState(false);
   const [bookmarkJump, setBookmarkJump] = useState<{ offset: number } | null>(null);
-  const documentRef = useRef<EditorDocument>({ content: "", ranges: [] });
+  const [boxes, setBoxes] = useState<TextBox[] | undefined>();
+  const canvasRevision = useRef(new Map<string, number>());
+  const [canvasConflict, setCanvasConflict] = useState(false);
+  const documentRef = useRef<WorkspaceDocument>({ content: "", ranges: [] });
   const historyRef = useRef(new ContentHistory(JSON.stringify(documentRef.current)));
   const styleConflictRef = useRef(false);
   const [styleConflict, setStyleConflict] = useState(false);
@@ -305,11 +320,13 @@ export function MainWindow({
   const activeIdRef = useRef<string | null>(null);
   const saveStateRef = useRef(saveState);
   saveStateRef.current = saveState;
-  const commitDocument = useCallback((next: EditorDocument, typing = false) => {
+  const noteReload = reloadState?.id === selectedId ? reloadState : null;
+  const commitDocument = useCallback((next: WorkspaceDocument, typing = false) => {
     historyRef.current.record(JSON.stringify(next), typing);
     documentRef.current = next;
     revisionRef.current++;
     saveStateRef.current = "dirty";
+    setBoxes(next.boxes);
     setContent(next.content); setRanges(next.ranges); setBookmarks(next.bookmarks ?? emptyBookmarks); setSaveState("dirty");
   }, []);
   const changeContent = useCallback((next: string, typing = false, sourceEdit?: TextEdit) => {
@@ -333,9 +350,10 @@ export function MainWindow({
   const restoreHistory = useCallback((redo: boolean) => {
     const encoded = redo ? historyRef.current.redo() : historyRef.current.undo();
     if (encoded === undefined) return;
-    const next: EditorDocument = JSON.parse(encoded);
+    const next: WorkspaceDocument = JSON.parse(encoded);
     documentRef.current = next; revisionRef.current++;
     saveStateRef.current = "dirty";
+    setBoxes(next.boxes);
     setContent(next.content); setRanges(next.ranges); setBookmarks(next.bookmarks ?? emptyBookmarks); setSaveState("dirty");
   }, []);
 
@@ -381,24 +399,33 @@ export function MainWindow({
   const charCount = useMemo(() => countNoteChars(content), [content]);
 
   const applyNote = useCallback((note: Note) => {
+    if (activeIdRef.current !== note.id) {
+      reloadRequestRef.current = null;
+      setReloadState(null);
+    }
     setSelectedId(note.id);
     setTitle(note.title);
     const saved = note.styleDocument;
     const stale = !!saved && saved.content !== note.content;
     const conflict = stale && saved.ranges.length > 0;
-    const next = saved && !stale ? saved : migrateLegacyStyles(note.content);
+    const next: WorkspaceDocument = note.canvas
+      ? { content: note.content, ranges: [], boxes: note.canvas.boxes }
+      : saved && !stale ? saved : migrateLegacyStyles(note.content);
+    if (note.canvas) canvasRevision.current.set(note.id, note.canvas.revision);
+    setCanvasConflict(false);
     if (stale) next.bookmarks = rebaseBookmarks(saved.bookmarks, saved.content, next.content);
     styleConflictRef.current = conflict; setStyleConflict(conflict);
     activeIdRef.current = note.id;
     revisionRef.current++;
     documentRef.current = next;
     historyRef.current = new ContentHistory(JSON.stringify(next));
+    setBoxes(next.boxes);
     setContent(next.content); setRanges(next.ranges); setBookmarks(next.bookmarks ?? emptyBookmarks);
     setMarkingBookmark(false);
     setBookmarkJump(null);
+    saveStateRef.current = "saved";
     setSaveState("saved");
     setErrorMessage(conflict ? "正文与保存的格式版本不同，旧格式已保留。当前笔记暂不可保存，请先恢复正文版本或备份后处理格式冲突。" : null);
-    setNoteTransitionKey((k) => k + 1);
   }, []);
 
   const replaceNoteMetadata = useCallback((note: Note) => {
@@ -434,6 +461,10 @@ export function MainWindow({
 
   const clearCurrentNote = useCallback(() => {
     setSelectedId(null);
+    setBoxes(undefined);
+    setCanvasConflict(false);
+    reloadRequestRef.current = null;
+    setReloadState(null);
     setTitle("");
     activeIdRef.current = null; revisionRef.current++;
     styleConflictRef.current = false; setStyleConflict(false);
@@ -466,7 +497,7 @@ export function MainWindow({
           setNotes(loadedNotes);
           if (reloadSelected && canReload()) {
             const note = await getNote(event.payload);
-            if (canReload()) applyNote(note);
+            if (canReload() && (!note.canvas || canvasRevision.current.get(note.id) !== note.canvas.revision)) applyNote(note);
           }
         } catch (error) {
           if (!cancelled) setErrorMessage(getErrorMessage(error));
@@ -493,8 +524,9 @@ export function MainWindow({
         setSavedNotesDir(loadedConfig.notesDir);
         setViewMode(normalizeViewMode(loadedConfig.defaultViewMode));
         setNotes(loadedNotes);
-        if (loadedNotes[0]) {
-          const note = await getNote(loadedNotes[0].id);
+        const firstId = initialNoteId ?? loadedNotes[0]?.id;
+        if (firstId) {
+          const note = await getNote(firstId);
           if (!cancelled) applyNote(note);
         } else {
           clearCurrentNote();
@@ -510,7 +542,7 @@ export function MainWindow({
     return () => {
       cancelled = true;
     };
-  }, [applyNote, clearCurrentNote, setViewMode]);
+  }, [applyNote, clearCurrentNote, initialNoteId, setViewMode]);
 
   useEffect(() => {
     function closeNoteMenu() {
@@ -550,21 +582,27 @@ export function MainWindow({
     setSaveState("saving");
     try {
       await previousSave;
-      const note = await updateNote(selectedId, { title, content: snapshot.content });
-      await saveNoteStyles(selectedId, snapshot);
+      const note = snapshot.boxes
+        ? await saveCanvas(selectedId, { title, boxes: snapshot.boxes, revision: canvasRevision.current.get(selectedId) })
+        : await updateNote(selectedId, { title, content: snapshot.content });
+      if (note.canvas) canvasRevision.current.set(note.id, note.canvas.revision);
+      if (!snapshot.boxes) await saveNoteStyles(selectedId, snapshot);
       replaceNoteMetadata(note);
       if (activeIdRef.current !== selectedId) return note;
-      setSaveState(revisionRef.current === revision ? "saved" : "dirty");
+      saveStateRef.current = revisionRef.current === revision ? "saved" : "dirty";
+      setSaveState(saveStateRef.current);
       setErrorMessage(null);
       return note;
     } catch (error) {
       if (activeIdRef.current === selectedId) {
+        setCanvasConflict(!!error && typeof error === "object" && "code" in error && error.code === "canvasConflict");
+        saveStateRef.current = "error";
         setSaveState("error");
         setErrorMessage(getErrorMessage(error));
       }
       return null;
     } finally { release(); }
-  }, [content, replaceNoteMetadata, selectedId, title]);
+  }, [content, boxes, replaceNoteMetadata, selectedId, title]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -580,6 +618,7 @@ export function MainWindow({
 
   useEffect(() => {
     if (!selectedId || saveState !== "dirty") return undefined;
+    if (noteReload?.phase === "confirm" || noteReload?.phase === "loading") return undefined;
     if (!settingsConfig?.noteAutoSave) return undefined;
 
     const timer = window.setTimeout(() => {
@@ -587,7 +626,49 @@ export function MainWindow({
     }, 900);
 
     return () => window.clearTimeout(timer);
-  }, [bookmarks, ranges, saveCurrentNote, saveState, selectedId, settingsConfig?.noteAutoSave]);
+  }, [bookmarks, noteReload, ranges, saveCurrentNote, saveState, selectedId, settingsConfig?.noteAutoSave]);
+
+  const handleReloadNote = async (discardChanges = false) => {
+    const id = selectedId;
+    const status = saveStateRef.current;
+    if (!id || activeIdRef.current !== id || reloadRequestRef.current?.id === id || status === "saving") return;
+    if (!discardChanges && (status === "dirty" || status === "error")) {
+      setReloadState({ id, phase: "confirm" });
+      return;
+    }
+
+    const request = { id };
+    reloadRequestRef.current = request;
+    setReloadState({ id, phase: "loading" });
+    const revision = revisionRef.current;
+    const queuedSave = saveQueueRef.current;
+    const isCurrent = () => reloadRequestRef.current === request && activeIdRef.current === id;
+    try {
+      await queuedSave;
+      if (!isCurrent()) return;
+      const result = await reloadNoteTree(id);
+      if (!isCurrent()) return;
+      if (revisionRef.current !== revision || saveQueueRef.current !== queuedSave) {
+        setReloadState({ id, phase: "complete", message: "笔记在重载期间有变动，已保留当前内容", warning: true });
+        return;
+      }
+      setNotes(result.notes);
+      applyNote({ ...result.note, styleDocument: result.styleDocument });
+      const unread = result.unreadCount ? `，${result.unreadCount} 篇读取失败` : "";
+      setReloadState({
+        id,
+        phase: "complete",
+        message: `已重载 ${result.refreshedCount} 篇${unread}`,
+        warning: result.unreadCount > 0,
+      });
+    } catch (error) {
+      if (isCurrent()) {
+        setReloadState({ id, phase: "complete", message: `重载失败：${getErrorMessage(error)}`, warning: true });
+      }
+    } finally {
+      if (reloadRequestRef.current === request) reloadRequestRef.current = null;
+    }
+  };
 
   const markBookmark = (offset: number) => {
     setMarkingBookmark(false);
@@ -614,10 +695,22 @@ export function MainWindow({
     setBookmarkJump({ offset });
   };
 
-  const handleNewNote = async () => {
+  const canLeaveNote = async () => {
+    if (!selectedId) return true;
+    if (saveStateRef.current === "saving") await saveQueueRef.current;
+    if (saveStateRef.current === "dirty" || saveStateRef.current === "error") {
+      const revision = revisionRef.current;
+      return !!(await saveCurrentNote()) && revisionRef.current === revision;
+    }
+    return true;
+  };
+
+  const handleNewNote = async (kind: NoteKind = "markdown", parentId?: string) => {
     setErrorMessage(null);
     try {
-      const note = await createNote({ title: "", content: "" });
+      if (!(await canLeaveNote())) return;
+      const request = parentId ? { title: "", content: "", parentId } : { title: "", content: "" };
+      const note = kind === "canvas" ? await saveCanvas(null, { title: "", boxes: [], parentId }) : await createNote(request);
       replaceNoteMetadata(note);
       applyNote(note);
     } catch (error) {
@@ -706,15 +799,11 @@ export function MainWindow({
     setSettingsOpen(false);
   }, []);
 
-  const handleImportNote = async () => {
+  const handleImportNote = async (kind: NoteKind = "markdown") => {
     setErrorMessage(null);
     try {
-      if (selectedId && saveState === "dirty") {
-        const saved = await saveCurrentNote();
-        if (!saved) return;
-      }
-
-      const note = await importMarkdownNote();
+      if (!(await canLeaveNote())) return;
+      const note = kind === "canvas" ? await importCanvasNote() : await importMarkdownNote();
       if (!note) return;
 
       replaceNoteMetadata(note);
@@ -727,9 +816,7 @@ export function MainWindow({
   const handleSelectNote = async (id: string) => {
     if (id === selectedId) return;
     setDeleteConfirm(false);
-    if (saveState === "dirty") {
-      await saveCurrentNote();
-    }
+    if (!(await canLeaveNote())) return;
 
     try {
       await loadNote(id);
@@ -737,6 +824,13 @@ export function MainWindow({
       setErrorMessage(getErrorMessage(error));
     }
   };
+
+  const selectFromWindow = useRef(handleSelectNote);
+  selectFromWindow.current = handleSelectNote;
+  useEffect(() => {
+    const unlisten = listen<string>("open-main-note", ({ payload }) => void selectFromWindow.current(payload));
+    return () => { void unlisten.then(fn => fn()); };
+  }, []);
 
   const handleDeleteNote = async (noteId = selectedId) => {
     if (!noteId) return;
@@ -759,9 +853,7 @@ export function MainWindow({
   const handleCreateChildNote = async (parentId: string) => {
     setErrorMessage(null);
     try {
-      const note = await createNote({ title: "", content: "", parentId });
-      replaceNoteMetadata(note);
-      applyNote(note);
+      await handleNewNote("markdown", parentId);
     } catch (error) {
       setErrorMessage(getErrorMessage(error));
     }
@@ -815,7 +907,8 @@ export function MainWindow({
         if (!saved) return;
       }
 
-      await exportMarkdownNote({
+      const exportNote = note.kind === "canvas" ? exportCanvasNote : exportMarkdownNote;
+      await exportNote({
         id: note.id,
         title: note.id === selectedId ? title : note.title,
       });
@@ -829,6 +922,7 @@ export function MainWindow({
     setNoteMenuClosing(true);
     if (!note) return;
 
+    if (action === "newCanvasChild") { void handleNewNote("canvas", note.id); return; }
     if (action === "newChild") {
       void handleCreateChildNote(note.id);
       return;
@@ -873,9 +967,7 @@ export function MainWindow({
 
   const handlePinEntry = async () => {
     if (!selectedId) return;
-    if (saveState === "dirty") {
-      await saveCurrentNote();
-    }
+    if (!(await canLeaveNote())) return;
 
     setErrorMessage(null);
     try {
@@ -909,8 +1001,8 @@ export function MainWindow({
     toggleMaximize();
   };
 
-  const handleClose = () => {
-    void closeCurrentWindow();
+  const handleClose = async () => {
+    if (await canLeaveNote()) await closeCurrentWindow();
   };
 
   const handleSidebarResize = useCallback((delta: number) => {
@@ -979,26 +1071,6 @@ export function MainWindow({
                 <path d="M8 9h8M8 13h5" />
               </svg>
             </button>
-            <button
-              onClick={() => void handleOpenSettings()}
-              className="w-10 h-11 flex items-center justify-center text-ink-ghost hover:text-ink-faint hover:bg-paper-warm transition-all cursor-pointer"
-              title="设置"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-              </svg>
-            </button>
-
             <div className="w-px h-4 bg-paper-deep/30 mx-0.5" />
 
             <button
@@ -1040,6 +1112,7 @@ export function MainWindow({
 
         <div className="flex flex-1 min-h-0">
           <div
+            inert={sidebarCollapsed}
             className={`border-r border-paper-deep/30 bg-paper/40 flex flex-col shrink-0 overflow-hidden ${
               sidebarCollapsed ? "w-0" : ""
             }`}
@@ -1048,6 +1121,11 @@ export function MainWindow({
               transition: sidebarCollapsed ? "width 600ms" : "none",
             }}
           >
+            <div className="library-heading"><h2>笔记库</h2><span>{notes.length} 篇</span></div>
+            <div className="library-create">
+              <button onClick={() => void handleNewNote()} title="新建 Markdown 笔记"><b aria-hidden="true">＋</b> Markdown</button>
+              <button onClick={() => void handleNewNote("canvas")} title="新建自由笔记"><b aria-hidden="true">▦</b> 自由笔记</button>
+            </div>
             <div className="px-3 pt-3 pb-2 shrink-0">
               <div className="flex items-center gap-2 px-2.5 h-8 rounded-lg bg-paper-warm/80 border border-paper-deep/40 focus-within:border-bamboo/30 focus-within:bg-cloud transition-all">
                 <svg
@@ -1092,53 +1170,6 @@ export function MainWindow({
               </div>
             </div>
 
-            <div className="px-3 pb-2 shrink-0 space-y-1">
-              <button
-                onClick={handleNewNote}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] font-body text-bamboo hover:bg-bamboo-mist/60 transition-all cursor-pointer group"
-              >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  className="group-hover:rotate-90 transition-transform duration-200"
-                >
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-                <span>新建笔记</span>
-              </button>
-              <button
-                onClick={() => void handleImportNote()}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] font-body text-ink-faint hover:text-bamboo hover:bg-bamboo-mist/50 transition-all cursor-pointer group"
-              >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M12 3v12" />
-                  <path d="m7 8 5-5 5 5" />
-                  <path d="M5 21h14" />
-                </svg>
-                <span>导入 Markdown</span>
-              </button>
-            </div>
-
-            <div className="px-5 pb-1.5 shrink-0">
-              <span className="text-[10px] text-ink-ghost font-mono tracking-wider uppercase">
-                {filteredNotes.length} 篇笔记
-              </span>
-            </div>
-
             {!isLoading && filteredNotes.length > 0 ? (
               <NoteTree
                 notes={noteTree}
@@ -1157,6 +1188,13 @@ export function MainWindow({
                 {searchQuery ? "没有匹配的笔记" : "还没有笔记"}
               </div>
             ) : null}
+            <div className="library-footer">
+              <details><summary>导入笔记</summary><div>
+                <button onClick={e => { e.currentTarget.closest("details")!.open = false; void handleImportNote(); }}>导入 Markdown</button>
+                <button onClick={e => { e.currentTarget.closest("details")!.open = false; void handleImportNote("canvas"); }}>导入自由笔记</button>
+              </div></details>
+              <button title="设置" onClick={() => void handleOpenSettings()}>设置</button>
+            </div>
           </div>
 
           {!sidebarCollapsed && (
@@ -1189,27 +1227,6 @@ export function MainWindow({
                 <div className="h-4 w-px bg-paper-deep/30 mx-1" />
 
                 <button
-                  onClick={() => void handlePinEntry()}
-                  disabled={!selectedId}
-                  className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-ghost hover:text-bamboo hover:bg-bamboo-mist/50 transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                  title="钉为磁贴"
-                >
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M12 17v5" />
-                    <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 1-1V4a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1 1 1 0 0 1 1 1z" />
-                  </svg>
-                </button>
-
-                <button
                   onClick={() => void saveCurrentNote()}
                   disabled={!selectedId || saveState === "saving"}
                   className="px-2.5 h-7 flex items-center justify-center rounded-lg text-[11px] text-ink-ghost hover:text-ink-faint hover:bg-paper-warm transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
@@ -1218,59 +1235,24 @@ export function MainWindow({
                   保存
                 </button>
 
-                {deleteConfirm ? (
-                  <div className={`flex items-center gap-1 ml-1 ${deleteExiting ? "animate-delete-confirm-exit" : "animate-delete-confirm"}`}>
-                    <span className="text-[11px] text-red-400 whitespace-nowrap">确认删除？</span>
-                    <button
-                      onClick={() => {
-                        setDeleteExiting(true);
-                        setTimeout(() => {
-                          setDeleteExiting(false);
-                          setDeleteConfirm(false);
-                          void handleDeleteNote();
-                        }, 150);
-                      }}
-                      className="px-2 h-6 rounded-md text-[11px] text-cloud bg-red-400 hover:bg-red-500 transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      删除
-                    </button>
-                    <button
-                      onClick={() => {
-                        setDeleteExiting(true);
-                        setTimeout(() => {
-                          setDeleteExiting(false);
-                          setDeleteConfirm(false);
-                        }, 150);
-                      }}
-                      className="px-2 h-6 rounded-md text-[11px] text-ink-faint hover:text-ink-soft hover:bg-paper-warm transition-colors cursor-pointer"
-                    >
-                      取消
-                    </button>
+                <details className="note-more" key={selectedId} onBlur={e => {
+                  if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+                }} onKeyDown={e => { if (e.key === "Escape") { e.currentTarget.open = false; e.currentTarget.querySelector("summary")?.focus(); } }}>
+                  <summary>更多</summary>
+                  <div>
+                    <button disabled={!selectedId} onClick={() => void handlePinEntry()}>钉为磁贴</button>
+                    <button disabled={!selectedNote} onClick={() => selectedNote && void handleExportNote(selectedNote)}>导出{boxes ? "自由笔记" : " Markdown"}</button>
+                    <button onClick={() => void handleOpenSettings()}>外观与设置</button>
+                    <button disabled={!selectedId} onClick={() => setDeleteConfirm(true)}>删除笔记</button>
                   </div>
-                ) : (
-                  <button
-                    onClick={() => setDeleteConfirm(true)}
-                    disabled={!selectedId}
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-ghost hover:text-red-400 hover:bg-danger-bg transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="删除笔记"
-                  >
-                    <svg
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <polyline points="3,6 5,6 21,6" />
-                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                    </svg>
-                  </button>
-                )}
+                </details>
+                {deleteConfirm && <div className="flex items-center gap-2 text-xs">
+                  <span>确认删除？</span>
+                  <button onClick={() => void handleDeleteNote()}>删除</button>
+                  <button onClick={() => setDeleteConfirm(false)}>取消</button>
+                </div>}
 
-                <button
+                {!boxes && <button
                   type="button"
                   onClick={() => {
                     if (viewMode === "edit") setViewMode("preview");
@@ -1283,10 +1265,10 @@ export function MainWindow({
                   className={`w-7 h-7 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-bamboo-mist hover:text-bamboo disabled:opacity-30 disabled:cursor-not-allowed ${markingBookmark ? "bg-bamboo-mist text-bamboo" : "text-ink-ghost"}`}
                 >
                   <BookmarkIcon />
-                </button>
+                </button>}
               </div>
 
-              <SlidingButtonGroup
+              {boxes ? <span className="document-type">自由笔记</span> : <SlidingButtonGroup
                 options={[
                   { value: "edit" as ViewMode, label: "编辑" },
                   { value: "split" as ViewMode, label: "分栏" },
@@ -1295,10 +1277,10 @@ export function MainWindow({
                 value={viewMode}
                 onChange={(mode) => { setMarkingBookmark(false); setBookmarkJump(null); setViewMode(mode); }}
                 buttonClassName="px-3 py-1"
-              />
+              />}
             </div>
 
-            <div key={noteTransitionKey} className="relative z-20 animate-note-enter px-6 pt-4 pb-2 shrink-0 border-b border-paper-deep/15">
+            <div key={`note-header-${selectedId ?? ""}`} className="relative z-20 animate-note-enter px-6 pt-4 pb-2 shrink-0 border-b border-paper-deep/15">
               <input
                 type="text"
                 value={title}
@@ -1316,7 +1298,7 @@ export function MainWindow({
                 disabled={!selectedId}
                 className="w-full text-[20px] font-display font-bold text-ink placeholder:text-ink-ghost/50 tracking-wide disabled:opacity-60"
               />
-              <div className="flex items-center gap-3 mt-1.5">
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-[10px] text-ink-ghost font-mono tabular-nums">
                   {selectedNote ? `${formatShortDate(selectedNote.updatedAt)} ${formatTime(selectedNote.updatedAt)}` : "--"}
                 </span>
@@ -1338,22 +1320,69 @@ export function MainWindow({
                   {saveStateLabel[saveState]}
                 </span>
                 {selectedId && (
-                  <BookmarkMenu
-                    bookmarks={bookmarks}
-                    lines={lines}
-                    onJump={jumpToBookmark}
-                    onRename={renameBookmark}
-                    onRemove={removeBookmark}
-                  />
+                  <>
+                    <div className="flex items-center gap-1">
+                      {!boxes && <BookmarkMenu
+                        bookmarks={bookmarks}
+                        lines={lines}
+                        onJump={jumpToBookmark}
+                        onRename={renameBookmark}
+                        onRemove={removeBookmark}
+                      />}
+                      <button
+                        type="button"
+                        title="重新加载此篇笔记及所有子笔记"
+                        aria-label="重新加载此篇笔记"
+                        disabled={saveState === "saving" || noteReload?.phase === "loading" || noteReload?.phase === "confirm"}
+                        onClick={() => void handleReloadNote()}
+                        className="flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-ink-faint hover:bg-paper-warm hover:text-bamboo cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={noteReload?.phase === "loading" ? "motion-safe:animate-spin" : undefined}>
+                          <path d="M20 7v5h-5M20 12a8 8 0 1 0-2.3 5.7" />
+                        </svg>
+                        {noteReload?.phase === "loading" ? "重载中…" : "重新加载"}
+                      </button>
+                    </div>
+                    {noteReload?.phase === "confirm" && (
+                      <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                        <span role="status" className="text-red-500">此篇笔记有未保存的修改</span>
+                        <button type="button" disabled={saveState === "saving"} onClick={() => void handleReloadNote(true)} className="rounded px-1.5 py-1 text-red-500 hover:bg-danger-bg cursor-pointer disabled:opacity-50">
+                          放弃修改并重载
+                        </button>
+                        <button type="button" aria-label="取消重载" onClick={() => setReloadState(null)} className="rounded px-1.5 py-1 text-ink-faint hover:bg-paper-warm cursor-pointer">
+                          取消
+                        </button>
+                      </div>
+                    )}
+                    {noteReload?.phase === "complete" && (
+                      <span role="status" className={`text-[11px] ${noteReload.warning ? "text-red-500" : "text-bamboo"}`}>
+                        {noteReload.message}
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
             </div>
 
+            {canvasConflict && <div className="conflict-banner" role="alert">这篇笔记已有其他修改，当前草稿仍在此处。
+              <button onClick={async () => {
+                if (!boxes) return;
+                try {
+                  const copy = await saveCanvas(null, { title: (title || "自由笔记") + "（副本）", boxes, parentId: selectedNote?.parentId });
+                  replaceNoteMetadata(copy); applyNote(copy);
+                } catch (e) { setErrorMessage(getErrorMessage(e)); }
+              }}>另存为副本</button>
+            </div>}
             <div ref={viewRef} data-note-editor key={selectedId} className="flex-1 flex min-h-0 overflow-hidden">
               {!selectedId && !isLoading ? (
                 <div className="flex-1 flex items-center justify-center text-[13px] text-ink-ghost">
                   选择或新建一篇笔记
                 </div>
+              ) : boxes ? (
+                <CanvasEditor boxes={boxes} fontSize={settingsConfig?.fontSize ?? 14} onHistory={restoreHistory}
+                  onChange={(next, typing) => commitDocument({ boxes: next, ranges: [],
+                    content: [...next].sort((a, b) => a.y - b.y || a.x - b.x).map(box => box.text).join("\n")
+                  }, typing)} />
               ) : (
                 <>
                   <div
@@ -1444,11 +1473,11 @@ export function MainWindow({
             <div className="flex items-center justify-between px-4 h-7 border-t border-paper-deep/20 bg-paper/30 shrink-0">
               <div className="flex items-center gap-3">
                 <span className="text-[10px] text-ink-ghost font-mono tabular-nums">
-                  Ln {lines.length}
+                  {boxes ? boxes.length + " 个文字框" : "Ln " + lines.length}
                 </span>
                 <span className="text-[10px] text-ink-ghost/40">|</span>
                 <span className="text-[10px] text-ink-ghost font-mono">
-                  Markdown
+                  {boxes ? "自由笔记" : "Markdown"}
                 </span>
               </div>
               <div className="flex items-center gap-3">
@@ -1463,7 +1492,7 @@ export function MainWindow({
             </div>
           </div>
           {settingsConfig && (
-            <div className={`relative shrink-0 transition-all duration-[600ms] overflow-hidden h-full ${
+            <div inert={!settingsOpen} className={`relative shrink-0 transition-all duration-[600ms] overflow-hidden h-full ${
               settingsOpen ? "w-[360px]" : "w-0"
             }`}>
               <div className="w-[360px] h-full">
@@ -1494,7 +1523,7 @@ export function MainWindow({
                   : "text-ink-soft hover:bg-bamboo-mist/60 hover:text-bamboo"
               } ${item.separator ? "border-t border-paper-deep/40 mt-1 pt-2" : ""}`}
             >
-              <span>{item.label}</span>
+              <span>{item.action === "export" && noteMenuTarget.kind === "canvas" ? "导出自由笔记" : item.label}</span>
             </button>
           ))}
         </div>

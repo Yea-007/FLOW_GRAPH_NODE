@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { TextBox } from "./types";
 import type { EditorDocument } from "../markdown/documentModel";
 import type { Note, NoteDropPosition, NoteGroupTarget, NoteIcon, NoteMetadata, NoteReorderEntry, SaveNoteRequest } from "./types";
 
@@ -7,8 +8,24 @@ export function listNotes(): Promise<NoteMetadata[]> {
 }
 
 export async function getNote(id: string): Promise<Note> {
-  const [note, styleDocument] = await Promise.all([invoke<Note>("notes_get", { id }), getNoteStyles(id)]);
-  return { ...note, styleDocument };
+  const note = await invoke<Note>("notes_get", { id });
+  return note.kind === "canvas" ? note : { ...note, styleDocument: await getNoteStyles(id) };
+}
+
+export function reloadNoteTree(id: string): Promise<{
+  note: Note;
+  styleDocument: EditorDocument | null;
+  notes: NoteMetadata[];
+  refreshedCount: number;
+  unreadCount: number;
+}> {
+  return invoke("notes_reload_tree", { id });
+}
+
+export function saveCanvas(id: string | null, request: {
+  title: string; boxes: TextBox[]; revision?: number; parentId?: string | null;
+}): Promise<Note> {
+  return invoke("notes_save_canvas", { id, request });
 }
 
 export function createNote(request: SaveNoteRequest): Promise<Note> {

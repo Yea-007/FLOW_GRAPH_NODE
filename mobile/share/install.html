@@ -1,0 +1,8 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>花笺 · Android 手机版</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f3ec;color:#28392f;font:16px/1.6 system-ui,sans-serif}main{margin:20px;padding:28px;background:#fffdf8;max-width:420px;border:1px solid #dedbcf;border-radius:16px}h1{margin:0;font:600 29px Georgia,serif}small,p{color:#55665b}#code{text-align:center;margin:12px auto}#code svg{width:min(175px,100%);height:auto;display:block;margin:auto}a{display:block;text-align:center;margin:8px 0;padding:10px;color:#28533e;background:#e3eee4;border-radius:7px;text-decoration:none}a[download]{color:white;background:#32664d}code{overflow-wrap:anywhere}</style></head>
+<body><main><h1>花笺手机版</h1><small>Android 8.0 及以上 · v{{VERSION}}</small>
+<div id="code" aria-label="手机版下载二维码"></div><p>手机与电脑连接同一局域网，扫码打开此页。</p>
+<a href="/floral.apk" download="花笺-Android-{{VERSION}}.apk">下载安装包</a><a href="floralnotes://pair?source={{SOURCE}}">连接到手机花笺</a>
+<p>首次安装完成后，回到此页点「连接到手机花笺」并确认。以后可在手机的「版本与更新」检查新版。</p>
+<small>电脑地址　<code>{{BASE}}</code></small></main>
+<script src="/qr.js"></script><script>var qr=qrcode(0,'M');qr.addData('{{BASE}}/');qr.make();document.getElementById('code').innerHTML=qr.createSvgTag(4,16);</script></body></html>
