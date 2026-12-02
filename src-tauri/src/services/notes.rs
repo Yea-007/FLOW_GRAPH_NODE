@@ -1,4 +1,6 @@
 mod canvas;
+#[cfg(windows)]
+pub(crate) mod lan;
 pub use canvas::{CanvasFile, CanvasRequest};
 use base64::Engine;
 use chrono::{DateTime, Utc};
@@ -403,6 +405,22 @@ impl NoteStore {
         self.save_note(Some(id), request, None)
     }
 
+    pub fn save_note_if_current(
+        &self,
+        id: Option<&str>,
+        request: SaveNoteRequest,
+        group: Option<NoteGroupTarget>,
+        expected: Option<DateTime<Utc>>,
+    ) -> Result<Note, AppError> {
+        let _guard = lock_note_writes()?;
+        if let (Some(id), Some(expected)) = (id, expected) {
+            if self.find_metadata(id)?.updated_at != expected {
+                return Err(AppError::new("noteConflict", "这篇笔记已有更新。请先另存当前草稿，再重新加载笔记。"));
+            }
+        }
+        self.save_note_locked(id, request, group, None)
+    }
+
     pub fn save_grouped_note(
         &self,
         id: Option<&str>,
@@ -418,7 +436,16 @@ impl NoteStore {
         request: SaveNoteRequest,
         group: Option<NoteGroupTarget>,
     ) -> Result<Note, AppError> {
-        let _guard = lock_note_writes()?;
+        self.save_note_if_current(id, request, group, None)
+    }
+
+    fn save_note_locked(
+        &self,
+        id: Option<&str>,
+        request: SaveNoteRequest,
+        group: Option<NoteGroupTarget>,
+        new_id: Option<&str>,
+    ) -> Result<Note, AppError> {
         self.ensure_storage()?;
         let mut metadata_file = self.load_metadata()?;
         let notes_dir = self.notes_dir()?;
@@ -446,7 +473,7 @@ impl NoteStore {
             Some(note) if note.parent_id == parent_id => note.sort_order,
             _ => next_sort_order(&metadata_file.notes, parent_id.as_deref()),
         };
-        let id = id.map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().to_string());
+        let id = id.or(new_id).map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().to_string());
         let now = Utc::now();
         let note = NoteMetadata {
             kind: NoteKind::Markdown,
@@ -477,7 +504,7 @@ impl NoteStore {
             if let Some(path) = &group_path {
                 fs::write(path, "")?;
             }
-            fs::write(&note_path, &request.content)?;
+            write_bytes_atomic(&note_path, request.content.as_bytes())?;
             self.save_metadata(&metadata_file)
         })();
         if let Err(error) = saved {
@@ -707,6 +734,7 @@ impl NoteStore {
     }
 
     pub fn save_note_styles(&self, id: &str, document: StyleDocument) -> Result<(), AppError> {
+        let _guard = lock_note_writes()?;
         let current = self.read_note_content(id)?;
         if current != document.content {
             return Err(AppError::new("styleConflict", "笔记内容已变化，无法保存旧的文字格式"));
@@ -933,11 +961,15 @@ fn validate_note_ancestry(
 }
 
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), AppError> {
+    write_bytes_atomic(path, &serde_json::to_vec_pretty(value)?)
+}
+
+fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let temp_path = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
-    fs::write(&temp_path, serde_json::to_string_pretty(value)?)?;
+    fs::write(&temp_path, bytes)?;
     if let Err(error) = fs::rename(&temp_path, path) {
         let _ = fs::remove_file(temp_path);
         return Err(error.into());

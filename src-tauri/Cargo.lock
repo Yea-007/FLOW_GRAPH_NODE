@@ -1006,12 +1006,13 @@ dependencies = [
 
 [[package]]
 name = "floral-notepaper"
-version = "2.0.0"
+version = "2.1.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -1019,6 +1020,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-opener",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

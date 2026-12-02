@@ -1,5 +1,7 @@
 pub mod desktop;
 pub mod services;
+#[cfg(windows)]
+mod lan_sync;
 
 use services::notes::{
     default_store, read_file_base64, AppConfig, AppError, Note, NoteDropPosition, NoteGroupTarget,
@@ -36,8 +38,8 @@ fn notes_create(app: AppHandle, request: SaveNoteRequest) -> Result<Note, AppErr
 }
 
 #[tauri::command]
-fn notes_update(app: AppHandle, id: String, request: SaveNoteRequest) -> Result<Note, AppError> {
-    let note = default_store()?.update_note(&id, request)?;
+fn notes_update(app: AppHandle, id: String, request: SaveNoteRequest, expected_updated_at: Option<chrono::DateTime<chrono::Utc>>) -> Result<Note, AppError> {
+    let note = default_store()?.save_note_if_current(Some(&id), request, None, expected_updated_at)?;
     let _ = app.emit("notes-changed", &note.id);
     Ok(note)
 }
@@ -48,8 +50,9 @@ fn notes_save_grouped(
     id: Option<String>,
     request: SaveNoteRequest,
     group: NoteGroupTarget,
+    expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<Note, AppError> {
-    let note = default_store()?.save_grouped_note(id.as_deref(), request, group)?;
+    let note = default_store()?.save_note_if_current(id.as_deref(), request, Some(group), expected_updated_at)?;
     let _ = app.emit("notes-changed", &note.id);
     Ok(note)
 }
@@ -133,6 +136,10 @@ fn config_get() -> Result<AppConfig, AppError> {
 fn config_save(app: AppHandle, config: AppConfig) -> Result<AppConfig, AppError> {
     let store = default_store()?;
     let previous = store.load_config()?;
+    #[cfg(windows)]
+    if previous.notes_dir != config.notes_dir {
+        lan_sync::stop(&app).map_err(|message| AppError { code: "lanSync".into(), message })?;
+    }
     desktop::apply_runtime_config(&app, &previous, &config).map_err(|error| AppError {
         code: "desktopConfig".into(),
         message: error.to_string(),
@@ -167,7 +174,10 @@ async fn open_tile_window(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.manage(lan_sync::LanSync::default());
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -200,7 +210,15 @@ pub fn run() {
             open_tile_window,
             read_file,
             notes_move,
-            notes_reorder
+            notes_reorder,
+            #[cfg(windows)]
+            lan_sync::lan_sync_addresses,
+            #[cfg(windows)]
+            lan_sync::lan_sync_status,
+            #[cfg(windows)]
+            lan_sync::lan_sync_start,
+            #[cfg(windows)]
+            lan_sync::lan_sync_stop
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -417,7 +417,7 @@ describe("small-window saving", () => {
     expect(createNote).toHaveBeenCalledOnce();
     expect(recycleCurrentNotepad).not.toHaveBeenCalled();
     await act(async () => { pending.resolve(note("created-id", "旧内容")); });
-    expect(updateNote).toHaveBeenCalledExactlyOnceWith("created-id", { title: "", content: "最新内容" });
+    expect(updateNote).toHaveBeenCalledExactlyOnceWith("created-id", { title: "", content: "最新内容" }, note("created-id", "").updatedAt);
     expect(recycleCurrentNotepad).toHaveBeenCalledOnce();
   });
 
@@ -431,7 +431,7 @@ describe("small-window saving", () => {
     await act(async () => { pending.resolve(note("created-id", "旧内容")); });
     expect(container.textContent).toContain("未保存");
     await advance(900);
-    expect(updateNote).toHaveBeenCalledExactlyOnceWith("created-id", { title: "", content: "最新内容" });
+    expect(updateNote).toHaveBeenCalledExactlyOnceWith("created-id", { title: "", content: "最新内容" }, note("created-id", "").updatedAt);
     expect(container.textContent).toContain("已保存");
   });
 
@@ -514,7 +514,7 @@ describe("small-window saving", () => {
     expect(container.querySelector("textarea")?.value).toBe("章末小结");
     expect(container.textContent).toContain("分组 · 数字电路复习");
     await click("关闭");
-    expect(saveGroupedNote).toHaveBeenCalledExactlyOnceWith(null, { title: "", content: "章末小结" }, { type: "existing", id: group.id });
+    expect(saveGroupedNote).toHaveBeenCalledExactlyOnceWith(null, { title: "", content: "章末小结" }, { type: "existing", id: group.id }, undefined);
     expect(createNote).not.toHaveBeenCalled();
     expect(recycleCurrentNotepad).toHaveBeenCalledOnce();
   });
@@ -529,11 +529,11 @@ describe("small-window saving", () => {
     await type('input[aria-label="分组名称"]', "  随手记录  ");
     await click("新建分组「随手记录」");
     await click("保存");
-    expect(saveGroupedNote).toHaveBeenCalledExactlyOnceWith("new-note", { title: "", content: "第一条记录" }, { type: "named", title: "随手记录" });
+    expect(saveGroupedNote).toHaveBeenCalledExactlyOnceWith("new-note", { title: "", content: "第一条记录" }, { type: "named", title: "随手记录" }, note("new-note", "").updatedAt);
     await type("textarea", "继续写同一篇");
     await advance(900);
     expect(saveGroupedNote).toHaveBeenCalledOnce();
-    expect(updateNote).toHaveBeenCalledExactlyOnceWith("new-note", { title: "", content: "继续写同一篇" });
+    expect(updateNote).toHaveBeenCalledExactlyOnceWith("new-note", { title: "", content: "继续写同一篇" }, note("new-note", "").updatedAt);
   });
 
   test("starts a separate note when a closed pooled window is activated again", async () => {
@@ -801,7 +801,7 @@ describe("main-window task editing from preview", () => {
     expect(normalized(source.value)).toBe(normalized(changed));
 
     await advance(900);
-    expect(updateNote).toHaveBeenCalledExactlyOnceWith(origin.id, { title: origin.title, content: changed });
+    expect(updateNote).toHaveBeenCalledExactlyOnceWith(origin.id, { title: origin.title, content: changed }, origin.updatedAt);
     expect(saveNoteStyles).toHaveBeenCalledExactlyOnceWith(origin.id, { content: changed, ranges, bookmarks });
   });
 
@@ -824,6 +824,6 @@ describe("main-window task editing from preview", () => {
     await act(async () => { task.click(); });
     expect(task.checked).toBe(true);
     await click("保存");
-    expect(updateNote).toHaveBeenCalledExactlyOnceWith(origin.id, { title: origin.title, content: "一段普通文字\n\n- [X] 待办" });
+    expect(updateNote).toHaveBeenCalledExactlyOnceWith(origin.id, { title: origin.title, content: "一段普通文字\n\n- [X] 待办" }, origin.updatedAt);
   });
 });

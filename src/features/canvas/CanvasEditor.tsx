@@ -16,6 +16,10 @@ interface Props {
   fontSize: number;
   onChange: (edit: (current: CanvasContent) => CanvasContent, typing?: boolean) => void;
   onHistory: (redo: boolean) => boolean;
+  readOnly?: boolean;
+  mobile?: boolean;
+  openLink?: (url: string) => void;
+  saveAttachment?: (name: string, data: string) => void;
 }
 
 type CanvasObject = TextBox | CanvasItem;
@@ -40,7 +44,7 @@ const newText = (point: CanvasPoint, text = ""): TextBox => ({ ...point, id: cry
 const differentText = (box: TextBox, value: Pick<TextBox, "text" | "html">) => box.text !== value.text || box.html !== value.html;
 const nativeInput = "input, textarea, select, [contenteditable=true]";
 
-export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }: Props) {
+export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory, readOnly, mobile, openLink, saveAttachment }: Props) {
   const { boxes, items = noItems, strokes = noStrokes, background = plainPaper } = canvas;
   const view = useRef<HTMLDivElement>(null);
   const plane = useRef<HTMLDivElement>(null);
@@ -512,13 +516,13 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
   const empty = !visible.length && !strokes.length;
   const keyForSizes = active && [active.id, active.x, active.y, active.width, active.height].join(":");
 
-  return <section className="canvas-editor" aria-label="自由笔记编辑器"
-    onPasteCapture={event => {
+  return <section className="canvas-editor" aria-label={readOnly ? "自由笔记只读画布" : "自由笔记编辑器"}
+    onPasteCapture={readOnly ? undefined : event => {
       const file = [...event.clipboardData.files].find(file => file.type.startsWith("image/"));
       if (file) { event.preventDefault(); event.stopPropagation(); void insertFile(file, "image"); }
     }}
-    onKeyDown={handleKeyDown}>
-    <header className="canvas-ribbon" onMouseDownCapture={() => {
+    onKeyDown={readOnly ? undefined : handleKeyDown}>
+    {!readOnly && <header className="canvas-ribbon" onMouseDownCapture={() => {
       if (!activeText) return;
       const element = textFields.current.get(activeText.id);
       if (element) captureSelection(activeText.id, element);
@@ -541,12 +545,12 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
           <button type="button" title="重做（Ctrl+Y 或 Ctrl+Shift+Z）" aria-keyshortcuts="Control+Y Control+Shift+Z" onClick={() => changeHistory(true)}>↷ <span>重做</span></button>
         </div>
       </div>
-      <div id="canvas-toolbar" className="canvas-tools" role="tabpanel" aria-labelledby={`canvas-tab-${tab}`}>
+      <div key={tab} id="canvas-toolbar" className="canvas-tools" role="tabpanel" aria-labelledby={`canvas-tab-${tab}`}>
         {tab === "home" && <>
           <div className="canvas-tool-group"><button className="primary-action" type="button" onClick={() => addText()}>＋ 添加文字框</button></div>
           <CanvasFormatTools enabled={!!activeText} format={format} />
         </>}
-        {tab === "insert" && <CanvasInsertTools addText={() => addText()} open={openPanel} onFile={insertFile}
+        {tab === "insert" && <CanvasInsertTools addText={() => addText()} open={openPanel} onFile={insertFile} mobile={mobile}
           toggleSpace={() => choose(tool === "space" ? "write" : "space")} space={tool === "space"} />}
         {tab === "draw" && <>
           <CanvasInkTools tool={tool} choose={choose} ruler={ruler} toggleRuler={() => setRuler(!ruler)} color={color}
@@ -556,16 +560,16 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
             ▦ 设置背景格式
           </button></div>
         </>}
+        {(active || selectedInk.length > 0) && <div className="canvas-tool-group canvas-selection-tools" role="toolbar" aria-label="选中对象">
+          {active && <>
+            <button type="button" aria-expanded={panel === "size"} onClick={() => openPanel("size")}>位置与大小</button>
+            <button type="button" onClick={bringToFront} disabled={active.id === pending?.id}>置顶</button>
+          </>}
+          <button type="button" title="删除选中对象（Delete）" aria-keyshortcuts="Delete"
+            onClick={removeSelection}>{active ? ("text" in active ? "删除框" : "删除对象") : "删除笔迹"}</button>
+        </div>}
       </div>
-      {(active || selectedInk.length > 0) && <div className="canvas-object-tools" role="toolbar" aria-label="选中对象">
-        {active && <>
-          <button type="button" aria-expanded={panel === "size"} onClick={() => openPanel("size")}>位置与大小</button>
-          <button type="button" onClick={bringToFront} disabled={active.id === pending?.id}>置顶</button>
-        </>}
-        <button type="button" title="删除选中对象（Delete）" aria-keyshortcuts="Delete"
-          onClick={removeSelection}>{active ? ("text" in active ? "删除框" : "删除对象") : "删除笔迹"}</button>
-      </div>}
-      {panel === "size" && active && <form className="canvas-coordinates" key={keyForSizes} onSubmit={e => {
+      {panel === "size" && active && <form className="canvas-panel canvas-panel-row" aria-label="位置与大小" key={keyForSizes} onSubmit={e => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
         changeObject({ ...active, x: Number(data.get("x")), y: Number(data.get("y")), width: Number(data.get("width")),
@@ -590,41 +594,43 @@ export function CanvasEditor({ document: canvas, fontSize, onChange, onHistory }
           onChange(doc => ({ ...doc, boxes: [...doc.boxes, ...additions] }));
           setPending(null); select(additions[0].id); setAutoFocus(additions[0].id);
         }} />}
-      {(notice || hint) && <div className="canvas-status" role="status">{notice || hint}</div>}
-    </header>
+    </header>}
+    {(notice || (!readOnly && hint)) && <div className="canvas-status" role="status">{notice || hint}</div>}
     <div className="canvas-scroll" ref={view}>
-      <div className="canvas-plane" ref={plane} data-mode={tool} tabIndex={0} aria-label="画布"
-        onClick={event => { if (tool === "write" && event.target === event.currentTarget) addText(canvasPoint(event.clientX, event.clientY)); }}
-        onPointerDown={beginPlane} onPointerMove={event => move(event)} onPointerUp={event => move(event, true)}
-        onPointerCancel={cancel} onLostPointerCapture={cancel}
+      <div className="canvas-plane" ref={plane} data-mode={readOnly ? "read" : tool} tabIndex={0} aria-label="画布"
+        onClick={readOnly ? undefined : event => { if (tool === "write" && event.target === event.currentTarget) addText(canvasPoint(event.clientX, event.clientY)); }}
+        onPointerDown={readOnly ? undefined : beginPlane}
+        onPointerMove={readOnly ? undefined : event => move(event)} onPointerUp={readOnly ? undefined : event => move(event, true)}
+        onPointerCancel={readOnly ? undefined : cancel} onLostPointerCapture={readOnly ? undefined : cancel}
         style={{ minWidth: minPlaneWidth, minHeight: minPlaneHeight, backgroundColor: background.color }}>
         {!!background.image && <div className="canvas-paper-layer" style={paperImageStyle(background)} />}
         <div className="canvas-paper-layer" style={paperStyle(background)} />
-        {empty && tool === "write" && <p className="canvas-hint">点击画布空白处开始书写</p>}
-        {visible.map(object => <div key={object.id} className="canvas-box" data-object-id={object.id} data-selected={object.id === selected}
+        {empty && (readOnly || tool === "write") && <p className="canvas-hint">{readOnly ? "这篇自由笔记还没有内容" : "点击画布空白处开始书写"}</p>}
+        {visible.map(object => <div key={object.id} className="canvas-box" data-object-id={object.id} data-selected={!readOnly && object.id === selected}
           style={{ left: object.x, top: object.y, width: object.width, height: object.height }}
-          onFocus={() => { select(object.id); selectInk([]); }}
-          onPointerDown={event => {
+          onFocus={readOnly ? undefined : () => { select(object.id); selectInk([]); }}
+          onPointerDown={readOnly ? undefined : event => {
             if (event.button !== 0) return;
             select(object.id);
             selectInk([]);
             if (!(event.target as HTMLElement).closest(nativeInput + ", button")) focusCanvas();
           }}>
-          <button type="button" className="box-grip" data-move-box aria-label={"text" in object ? "移动文字框" : "移动对象"}
+          {!readOnly && <button type="button" className="box-grip" data-move-box aria-label={"text" in object ? "移动文字框" : "移动对象"}
             tabIndex={tool === "write" || tool === "select" ? 0 : -1}
-            title="拖动或用方向键移动" onPointerDown={event => beginObject(event, object, "move")}>···</button>
-          {"text" in object ? <CanvasText box={object} editable={tool === "write"} autoFocus={autoFocus === object.id}
+            title="拖动或用方向键移动" onPointerDown={event => beginObject(event, object, "move")}>···</button>}
+          {"text" in object ? <CanvasText box={object} editable={!readOnly && tool === "write"} reading={readOnly} autoFocus={autoFocus === object.id}
             fontSize={fontSize}
             editorRef={node => { if (node) textFields.current.set(object.id, node); else textFields.current.delete(object.id); }}
             onFocus={() => { select(object.id); setAutoFocus(null); }}
             onBlur={element => captureSelection(object.id, element)}
             onEdit={(element, typing) => { if (!formatting.current) applyText(element, object, typing); }} />
-            : <div className="canvas-item-body" inert={tool !== "write"}><CanvasItemBody item={object} notify={notify} onCell={(row, col, value) => {
+            : <div className="canvas-item-body" inert={!readOnly && tool !== "write"}><CanvasItemBody item={object} notify={notify} openLink={openLink}
+              saveAttachment={saveAttachment} onCell={readOnly ? undefined : (row, col, value) => {
               if (object.type !== "table") return;
               const cells = object.cells.map((line, index) => index === row ? line.map((cell, column) => column === col ? value : cell) : line);
               changeObject({ ...object, cells }, true);
             }} /></div>}
-          {handles.map(([handle, label]) => <button type="button" key={handle} className={"box-resize box-" + handle}
+          {!readOnly && handles.map(([handle, label]) => <button type="button" key={handle} className={"box-resize box-" + handle}
             title={label} aria-label={label} tabIndex={-1} onPointerDown={event => beginObject(event, object, handle)} />)}
         </div>)}
         <svg className="canvas-ink" aria-hidden="true">

@@ -32,12 +32,12 @@ export function createNote(request: SaveNoteRequest): Promise<Note> {
   return invoke("notes_create", { request });
 }
 
-export function updateNote(id: string, request: SaveNoteRequest): Promise<Note> {
-  return invoke("notes_update", { id, request });
+export function updateNote(id: string, request: SaveNoteRequest, expectedUpdatedAt?: string): Promise<Note> {
+  return invoke("notes_update", expectedUpdatedAt ? { id, request, expectedUpdatedAt } : { id, request });
 }
 
-export function saveGroupedNote(id: string | null, request: SaveNoteRequest, group: NoteGroupTarget): Promise<Note> {
-  return invoke("notes_save_grouped", { id, request, group });
+export function saveGroupedNote(id: string | null, request: SaveNoteRequest, group: NoteGroupTarget, expectedUpdatedAt?: string): Promise<Note> {
+  return invoke("notes_save_grouped", expectedUpdatedAt ? { id, request, group, expectedUpdatedAt } : { id, request, group });
 }
 
 export function deleteNote(id: string): Promise<void> {

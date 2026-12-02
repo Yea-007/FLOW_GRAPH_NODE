@@ -41,14 +41,16 @@ export function cleanCanvasHtml(html: string) {
   return target.innerHTML;
 }
 
-export function CanvasText({ box, fontSize, editorRef, editable, autoFocus, onFocus, onBlur, onEdit }: {
+export function CanvasText({ box, fontSize, editorRef, editable, reading, autoFocus, onFocus, onBlur, onEdit, label = "文字框正文" }: {
   box: TextBox;
   fontSize: number;
-  editorRef: (node: HTMLDivElement | null) => void;
+  editorRef?: (node: HTMLDivElement | null) => void;
   editable: boolean;
-  autoFocus: boolean;
-  onFocus: () => void;
-  onBlur: (element: HTMLDivElement) => void;
+  reading?: boolean;
+  autoFocus?: boolean;
+  onFocus?: () => void;
+  onBlur?: (element: HTMLDivElement) => void;
+  label?: string;
   onEdit: (element: HTMLDivElement, typing: boolean) => void;
 }) {
   const field = useRef<HTMLDivElement | null>(null);
@@ -68,6 +70,7 @@ export function CanvasText({ box, fontSize, editorRef, editable, autoFocus, onFo
   }, [autoFocus, editable]);
 
   function save(element: HTMLDivElement) {
+    if (!editable) return;
     lastEdit.current = readCanvasText(element);
     onEdit(element, true);
   }
@@ -75,21 +78,21 @@ export function CanvasText({ box, fontSize, editorRef, editable, autoFocus, onFo
   return <div
     ref={node => {
       field.current = node;
-      editorRef(node);
+      editorRef?.(node);
     }}
     className="canvas-text"
-    role="textbox"
-    aria-multiline
-    aria-label="文字框正文"
+    role={reading ? undefined : "textbox"}
+    aria-multiline={reading ? undefined : true}
+    aria-label={reading ? undefined : label}
     style={{ fontSize }}
     contentEditable={editable}
-    inert={!editable}
+    inert={!editable && !reading}
     suppressContentEditableWarning
-    onFocus={onFocus}
-    onBlur={e => onBlur(e.currentTarget)}
+    onFocus={reading ? undefined : onFocus}
+    onBlur={reading ? undefined : e => onBlur?.(e.currentTarget)}
     onInput={e => { if (!(e.nativeEvent as InputEvent).isComposing) save(e.currentTarget); }}
     onCompositionEnd={e => save(e.currentTarget)}
-    onPaste={e => {
+    onPaste={!editable ? undefined : e => {
       e.preventDefault();
       document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
     }}

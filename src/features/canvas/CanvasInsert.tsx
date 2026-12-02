@@ -17,12 +17,13 @@ export const templates = {
   "周计划": ["本周目标", "本周安排", "待办事项", "周总结"],
 };
 
-export function CanvasInsertTools({ addText, open, onFile, toggleSpace, space }: {
+export function CanvasInsertTools({ addText, open, onFile, toggleSpace, space, mobile }: {
   addText: () => void;
   open: (panel: InsertPanel) => void;
   onFile: (file: File, kind: FileAction) => void;
   toggleSpace: () => void;
   space: boolean;
+  mobile?: boolean;
 }) {
   const file = (name: string, kind: FileAction, accept?: string, hint?: string) => (
     <label className="canvas-file-choose" title={hint}>{name}<input type="file" accept={accept} onChange={e => {
@@ -38,9 +39,9 @@ export function CanvasInsertTools({ addText, open, onFile, toggleSpace, space }:
       <button type="button" aria-pressed={space} onClick={toggleSpace}>↕ 插入空间</button>
       {file("图片", "image", imageTypes)}
       {file("文件附件", "attachment")}
-      {file("文件打印样式", "printout", `${imageTypes},.pdf`, "插入 PDF 页面或图片")}
+      {!mobile && file("文件打印样式", "printout", `${imageTypes},.pdf`, "插入 PDF 页面或图片")}
       {file("电子表格", "sheet", ".xlsx,.csv,.tsv", "导入 XLSX 首个工作表、CSV 或 TSV")}
-      {button("屏幕剪辑", "capture")}
+      {!mobile && button("屏幕剪辑", "capture")}
     </div>
     <div className="canvas-tool-group">
       {button("页面模板", "template")}
@@ -123,23 +124,27 @@ function Formula({ source }: { source: string }) {
   return <div ref={ref} />;
 }
 
-export function CanvasItemBody({ item, onCell, notify }: {
+export function CanvasItemBody({ item, onCell, notify, openLink, saveAttachment = downloadAttachment }: {
   item: CanvasItem;
-  onCell: (row: number, column: number, text: string) => void;
+  onCell?: (row: number, column: number, text: string) => void;
   notify: (message: string) => void;
+  openLink?: (url: string) => void;
+  saveAttachment?: (name: string, data: string) => void;
 }) {
   if (item.type === "image" || item.type === "printout") {
     return isImageData(item.data) && <img src={item.data} alt={item.name} draggable={false} />;
   }
   if (item.type === "attachment") return <button type="button" className="canvas-item-action" title={item.name} onClick={() => {
-    try { downloadAttachment(item.name, item.data); } catch { notify("无法读取附件。"); }
+    try { saveAttachment(item.name, item.data); } catch { notify("无法读取附件。"); }
   }}>↓ {item.name}</button>;
   if (item.type === "link") return <button type="button" className="canvas-item-action" title={item.url} onClick={() => {
-    if (/^https?:\/\//.test(item.url)) void openUrl(item.url).catch(() => notify("无法打开链接。"));
+    if (!/^https?:\/\//.test(item.url)) return;
+    if (openLink) openLink(item.url);
+    else void openUrl(item.url).catch(() => notify("无法打开链接。"));
   }}>↗ {item.name}</button>;
   if (item.type === "formula") return <Formula source={item.source} />;
   if (item.type === "table") return <table aria-label="画布表格"><tbody>{item.cells.map((row, r) =>
-    <tr key={r}>{row.map((cell, c) => <td key={c}><input aria-label={`第 ${r + 1} 行第 ${c + 1} 列`}
-      value={cell} onChange={e => onCell(r, c, e.target.value)} /></td>)}</tr>)}</tbody></table>;
+    <tr key={r}>{row.map((cell, c) => <td key={c}>{onCell ? <input aria-label={`第 ${r + 1} 行第 ${c + 1} 列`}
+      value={cell} onChange={e => onCell(r, c, e.target.value)} /> : cell}</td>)}</tr>)}</tbody></table>;
   return null;
 }

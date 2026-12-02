@@ -7,6 +7,7 @@ import {
 } from "../features/settings/tileColor";
 import { applyPalette, applyTheme, watchSystemTheme } from "../features/settings/theme";
 import { SlidingButtonGroup } from "./SlidingButtonGroup";
+import { LanSyncSettings } from "./LanSyncSettings";
 
 const tileColorModes: Array<{ value: TileColorMode; label: string }> = [
   { value: "system", label: "跟随主题" },
@@ -18,6 +19,7 @@ interface SettingsPanelProps {
   onChange: (config: AppConfig) => void;
   onChooseNotesDir: () => void;
   onClose: () => void;
+  lanVisible?: boolean;
 }
 
 const themeOptions: Array<{ value: ThemeOption; label: string }> = [
@@ -37,6 +39,7 @@ export function SettingsPanel({
   onChange,
   onChooseNotesDir,
   onClose,
+  lanVisible,
 }: SettingsPanelProps) {
   const setConfigValue = <Key extends keyof AppConfig>(
     key: Key,
@@ -72,6 +75,7 @@ export function SettingsPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto scrollbar-hidden px-4 py-4 space-y-5">
+        {lanVisible && <LanSyncSettings notesDir={config.notesDir} />}
         <section className="space-y-2">
           <label className="block text-[11px] font-body text-ink-faint">
             明暗模式

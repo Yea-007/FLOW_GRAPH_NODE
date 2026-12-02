@@ -312,6 +312,7 @@ export function MainWindow({
   const [canvas, setCanvas] = useState<CanvasContent>();
   const boxes = canvas?.boxes;
   const canvasRevision = useRef(new Map<string, number>());
+  const markdownRevision = useRef(new Map<string, string>());
   const [canvasConflict, setCanvasConflict] = useState(false);
   const documentRef = useRef<WorkspaceDocument>({ content: "", ranges: [] });
   const historyRef = useRef(new ContentHistory(documentRef.current));
@@ -417,6 +418,7 @@ export function MainWindow({
       ? { content: note.content, ranges: [], canvas: canvasContent(note.canvas) }
       : saved && !stale ? saved : migrateLegacyStyles(note.content);
     if (note.canvas) canvasRevision.current.set(note.id, note.canvas.revision);
+    else markdownRevision.current.set(note.id, note.updatedAt);
     setCanvasConflict(false);
     if (stale) next.bookmarks = rebaseBookmarks(saved.bookmarks, saved.content, next.content);
     styleConflictRef.current = conflict; setStyleConflict(conflict);
@@ -589,8 +591,9 @@ export function MainWindow({
       await previousSave;
       const note = snapshot.canvas
         ? await saveCanvas(selectedId, { title, ...snapshot.canvas, revision: canvasRevision.current.get(selectedId) })
-        : await updateNote(selectedId, { title, content: snapshot.content });
+        : await updateNote(selectedId, { title, content: snapshot.content }, markdownRevision.current.get(selectedId));
       if (note.canvas) canvasRevision.current.set(note.id, note.canvas.revision);
+      else markdownRevision.current.set(note.id, note.updatedAt);
       if (!snapshot.canvas) await saveNoteStyles(selectedId, snapshot);
       replaceNoteMetadata(note);
       if (activeIdRef.current !== selectedId) return note;
@@ -600,7 +603,8 @@ export function MainWindow({
       return note;
     } catch (error) {
       if (activeIdRef.current === selectedId) {
-        setCanvasConflict(!!error && typeof error === "object" && "code" in error && error.code === "canvasConflict");
+        setCanvasConflict(!!error && typeof error === "object" && "code" in error
+          && (error.code === "canvasConflict" || error.code === "noteConflict"));
         saveStateRef.current = "error";
         setSaveState("error");
         setErrorMessage(getErrorMessage(error));
@@ -1370,10 +1374,15 @@ export function MainWindow({
 
             {canvasConflict && <div className="conflict-banner" role="alert">这篇笔记已有其他修改，当前草稿仍在此处。
               <button onClick={async () => {
-                if (!canvas) return;
                 try {
-                  const copy = await saveCanvas(null, { title: (title || "自由笔记") + "（副本）", ...canvas, parentId: selectedNote?.parentId });
-                  replaceNoteMetadata(copy); applyNote(copy);
+                  const copyTitle = (title || (canvas ? "自由笔记" : "无标题笔记")) + "（副本）";
+                  const parentId = selectedNote?.parentId;
+                  const draft = documentRef.current;
+                  const copy = canvas
+                    ? await saveCanvas(null, { title: copyTitle, ...canvas, parentId })
+                    : await createNote({ title: copyTitle, content: draft.content, parentId });
+                  if (!canvas) await saveNoteStyles(copy.id, draft);
+                  replaceNoteMetadata(copy); applyNote({ ...copy, styleDocument: canvas ? undefined : draft });
                 } catch (e) { setErrorMessage(getErrorMessage(e)); }
               }}>另存为副本</button>
             </div>}
@@ -1508,6 +1517,7 @@ export function MainWindow({
                   onChange={handleSettingsChange}
                   onChooseNotesDir={() => void handleChooseNotesDir()}
                   onClose={handleCloseSettings}
+                  lanVisible={settingsOpen}
                 />
               </div>
             </div>

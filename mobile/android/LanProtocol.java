@@ -1,0 +1,85 @@
+package com.floralnotepaper.mobile;
+
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Base64;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+final class LanProtocol {
+    private static final byte[] MAGIC = "FLORALL1".getBytes(StandardCharsets.US_ASCII);
+    private static final int MAX_FRAME = 32 * 1024 * 1024;
+    private static final int NONCE = 12;
+    private static final int TAG = 16;
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    final String host;
+    final int port;
+    private final SecretKeySpec key;
+
+    LanProtocol(String host, int port, byte[] key) {
+        this.host = host;
+        this.port = port;
+        this.key = new SecretKeySpec(key, "AES");
+    }
+
+    byte[] exchange(byte[] request) throws IOException, GeneralSecurityException {
+        if (request.length > MAX_FRAME - NONCE - TAG) {
+            throw new Failure("tooLarge", "单篇笔记太大，无法传输");
+        }
+        try (Socket socket = new Socket(Proxy.NO_PROXY)) {
+            socket.connect(new InetSocketAddress(host, port), 4500);
+            socket.setSoTimeout(30000);
+            socket.setTcpNoDelay(true);
+            DataInputStream input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
+            DataOutputStream output = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
+            byte[] aad = new byte[25];
+            input.readFully(aad, 0, 24);
+            if (!Arrays.equals(MAGIC, Arrays.copyOf(aad, 8))) throw new IOException("电脑上的花笺同步协议不匹配");
+            aad[24] = 1;
+            byte[] nonce = new byte[NONCE];
+            RANDOM.nextBytes(nonce);
+            byte[] sealed = cipher(Cipher.ENCRYPT_MODE, nonce, aad).doFinal(request);
+            output.writeInt(nonce.length + sealed.length);
+            output.write(nonce);
+            output.write(sealed);
+            output.flush();
+
+            int size = input.readInt();
+            if (size <= NONCE + TAG || size > MAX_FRAME) throw new IOException("电脑返回的同步数据大小异常");
+            input.readFully(nonce);
+            byte[] received = new byte[size - NONCE];
+            input.readFully(received);
+            aad[24] = 2;
+            return cipher(Cipher.DECRYPT_MODE, nonce, aad).doFinal(received);
+        }
+    }
+
+    private Cipher cipher(int mode, byte[] nonce, byte[] aad) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(mode, key, new GCMParameterSpec(TAG * 8, nonce));
+        cipher.updateAAD(aad);
+        return cipher;
+    }
+
+    static LanProtocol fromCode(String raw) throws Exception {
+        String[] parts = raw.trim().split(":", -1);
+        if (parts.length != 4 || !"FLORAL1".equals(parts[0]) || !parts[3].matches("[A-Za-z0-9_-]{43}")) {
+            throw new IOException("请粘贴电脑花笺显示的完整配对码");
+        }
+        URI address = URI.create(Updates.normalize("http://" + parts[1] + ":" + parts[2]));
+        byte[] key = Base64.getUrlDecoder().decode(parts[3]);
+        if (key.length != 32) throw new IOException("配对码长度不正确");
+        return new LanProtocol(address.getHost(), address.getPort(), key);
+    }
+
+    static final class Failure extends IOException {
+        final String code;
+        Failure(String code, String message) { super(message); this.code = code; }
+    }
+}

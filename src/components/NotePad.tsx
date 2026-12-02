@@ -327,10 +327,11 @@ export function NotePad({
         return draft.savedNote;
       }
 
+      const expected = draft.savedNote?.updatedAt;
       const note = destination && destination !== draft.savedGroup
-        ? await saveGroupedNote(draft.noteId, request, destination)
+        ? await saveGroupedNote(draft.noteId, request, destination, expected)
         : draft.noteId
-          ? await updateNote(draft.noteId, request)
+          ? await updateNote(draft.noteId, request, expected)
           : await createNote(request);
       draft.noteId = note.id;
       draft.savedRevision = revision;

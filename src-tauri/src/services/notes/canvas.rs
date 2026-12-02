@@ -289,6 +289,16 @@ impl CanvasFile {
             });
         }
     }
+
+    #[cfg(windows)]
+    pub(super) fn content_for_sync(mut self) -> CanvasContent {
+        self.background_for_legacy();
+        self.content.background.get_or_insert(CanvasBackground {
+            pattern: PaperPattern::Plain, spacing: None, line_color: None,
+            color: None, image: None, fit: None, opacity: None,
+        });
+        self.content
+    }
 }
 
 impl NoteStore {
@@ -301,6 +311,15 @@ impl NoteStore {
 
     pub fn save_canvas(&self, id: Option<&str>, request: CanvasRequest) -> Result<Note, AppError> {
         let _guard = lock_note_writes()?;
+        self.save_canvas_locked(id, request, None)
+    }
+
+    pub(super) fn save_canvas_locked(
+        &self,
+        id: Option<&str>,
+        request: CanvasRequest,
+        new_id: Option<&str>,
+    ) -> Result<Note, AppError> {
         self.ensure_storage()?;
         let mut index = self.load_metadata()?;
         let dir = self.notes_dir()?;
@@ -332,7 +351,7 @@ impl NoteStore {
                     return Err(AppError::not_found("父笔记已不存在"));
                 }
             }
-            let id = Uuid::new_v4().to_string();
+            let id = new_id.map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().to_string());
             (
                 NoteMetadata {
                     file_name: format!("{id}{SUFFIX}"),
