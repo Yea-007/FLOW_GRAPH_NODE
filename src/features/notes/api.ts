@@ -118,6 +118,15 @@ export function purgeTrash(key?: string): Promise<void> {
   return invoke("notes_trash_purge", { key: key ?? null });
 }
 
+export interface SearchHit {
+  id: string;
+  snippet: string;
+}
+
+export function searchNotes(query: string): Promise<SearchHit[]> {
+  return invoke("notes_search", { query });
+}
+
 export function backupLibrary(target: string): Promise<string> {
   return invoke("notes_backup_library", { target });
 }

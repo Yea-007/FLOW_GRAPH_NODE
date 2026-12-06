@@ -11,6 +11,7 @@ interface LibrarySidebarProps {
   selectedId: string | null;
   hoveredId: string | null;
   searchQuery: string;
+  snippets?: ReadonlyMap<string, string>;
   isLoading: boolean;
   onSearchChange: (value: string) => void;
   onNewNote: (kind?: NoteKind) => void;
@@ -33,6 +34,7 @@ export function LibrarySidebar({
   selectedId,
   hoveredId,
   searchQuery,
+  snippets,
   isLoading,
   onSearchChange,
   onNewNote,
@@ -81,8 +83,8 @@ export function LibrarySidebar({
             type="text"
             value={searchQuery}
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="搜索笔记…"
-            aria-label="搜索笔记"
+            placeholder="搜索标题和正文"
+            aria-label="搜索标题和正文"
             className="flex-1 text-[12px] font-body text-ink placeholder:text-ink-ghost/60 bg-transparent"
           />
           {searchQuery && (
@@ -115,6 +117,8 @@ export function LibrarySidebar({
           allNotes={notes}
           selectedId={selectedId}
           hoveredId={hoveredId}
+          snippets={snippets}
+          searchQuery={searchQuery}
           onSelectNote={onSelectNote}
           onHoverNote={onHoverNote}
           onContextMenu={onContextMenu}

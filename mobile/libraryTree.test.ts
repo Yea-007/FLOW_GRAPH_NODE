@@ -25,5 +25,9 @@ describe("mobile note library", () => {
     const rows = libraryRows(entries, new Set(), "第一章");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ path: "书架 / 课程", note: { id: "first" } });
+
+    const bodyRows = libraryRows(entries, new Set(), "正文关键词", new Set(["second"]));
+    expect(bodyRows).toHaveLength(1);
+    expect(bodyRows[0]).toMatchObject({ path: "书架 / 课程", note: { id: "second" } });
   });
 });

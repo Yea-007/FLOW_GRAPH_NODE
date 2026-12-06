@@ -695,12 +695,15 @@ export function NotePad({
 
               <div className="flex items-center gap-1.5">
                 <button
+                  type="button"
                   onClick={() => void handlePin()}
                   disabled={isClosing}
                   className="group w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-200 cursor-pointer text-ink-ghost hover:text-ink-faint hover:bg-paper-warm"
                   title="转为磁贴"
+                  aria-label="转为磁贴"
                 >
                   <svg
+                    aria-hidden="true"
                     width="14"
                     height="14"
                     viewBox="0 0 24 24"
@@ -716,12 +719,15 @@ export function NotePad({
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => void handleClose()}
                   disabled={isClosing}
                   className="group w-7 h-7 flex items-center justify-center rounded-lg text-ink-ghost hover:bg-danger-bg hover:text-red-400 transition-all duration-200 cursor-pointer"
                   title="关闭"
+                  aria-label="关闭"
                 >
                   <svg
+                    aria-hidden="true"
                     width="13"
                     height="13"
                     viewBox="0 0 24 24"

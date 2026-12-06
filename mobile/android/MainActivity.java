@@ -28,6 +28,8 @@ public final class MainActivity extends Activity {
     private static final int MAX_ATTACHMENT = 10 * 1024 * 1024;
     private final ExecutorService fileWorker = Executors.newSingleThreadExecutor();
     private String attachmentToSave;
+    private boolean launchedWithPair;
+    private boolean autoSyncTriggered;
     private static final String HOST = "appassets.androidplatform.net";
     private static final Pattern MARKDOWN_IMAGE_URL = Pattern.compile("/note-images/([a-f0-9]{32})/([a-f0-9]{64})");
 
@@ -74,6 +76,12 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
                 return true;
             }
+            @Override public void onPageFinished(WebView view, String url) {
+                if (!autoSyncTriggered && !launchedWithPair) {
+                    autoSyncTriggered = true;
+                    lanSync.autoSyncOnLaunch();
+                }
+            }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest req) {
                 Uri u = req.getUrl();
                 String path = u.getPath();
@@ -100,11 +108,13 @@ public final class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(),"Floral");
         web.loadUrl("https://"+HOST+"/index.html");
-        if (!pair(getIntent())) updates.checkOnLaunch();
+        launchedWithPair = pair(getIntent());
+        if (!launchedWithPair) updates.checkOnLaunch();
     }
 
     private final class Bridge {
         @JavascriptInterface public String list() {try{return notes.list();}catch(Exception e){return "null!";}}
+        @JavascriptInterface public String search(String query) {try{return notes.search(query);}catch(Exception e){return "[]";}}
         @JavascriptInterface public String read(String id) {try{return notes.read(id);}catch(Exception e){return "";}}
         @JavascriptInterface public String imageReferences(String id) {try{return markdownImages.references(id);}catch(Exception e){return "{}";}}
         @JavascriptInterface public String save(String data) {try{notes.save(data);return "";}catch(Exception e){return "保存失败";}}

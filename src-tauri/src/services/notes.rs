@@ -91,6 +91,13 @@ pub struct Note {
     pub icon: Option<NoteIcon>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub id: String,
+    pub snippet: String,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReloadedNoteTree {
@@ -305,6 +312,47 @@ impl NoteStore {
         metadata.retain(|note| self.note_path(&note.file_name).exists());
         metadata.sort_by_key(|right| std::cmp::Reverse(right.updated_at));
         Ok(metadata)
+    }
+
+    pub fn search_notes(&self, query: &str) -> Result<Vec<SearchHit>, AppError> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let needle = trimmed.to_lowercase();
+        let _guard = lock_note_writes()?;
+        self.ensure_storage()?;
+        let mut file = self.load_metadata()?;
+        self.reconcile_canvas_index(&mut file)?;
+        let notes_dir = self.notes_dir()?;
+        let mut notes = file.notes;
+        notes.sort_by_key(|right| std::cmp::Reverse(right.updated_at));
+
+        let mut hits = Vec::new();
+        for meta in notes {
+            let path = notes_dir.join(&meta.file_name);
+            if !path.exists() {
+                continue;
+            }
+            let Ok(doc) = Self::read_document(meta.clone(), &path) else {
+                continue;
+            };
+            let snippet = if let Some(content_snippet) = build_search_snippet(&doc.content, &needle) {
+                content_snippet
+            } else if meta.title.to_lowercase().contains(&needle) {
+                meta.preview.clone()
+            } else {
+                continue;
+            };
+            hits.push(SearchHit {
+                id: meta.id,
+                snippet,
+            });
+            if hits.len() >= 200 {
+                break;
+            }
+        }
+        Ok(hits)
     }
 
     pub fn read_note(&self, id: &str) -> Result<Note, AppError> {
@@ -886,6 +934,25 @@ fn validate_note_ancestry(
 
 fn default_sort_order() -> i32 {
     0
+}
+
+fn build_search_snippet(content: &str, needle_lower: &str) -> Option<String> {
+    let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = collapsed.to_lowercase();
+    let byte_pos = lower.find(needle_lower)?;
+    let match_char = lower[..byte_pos].chars().count();
+    let chars: Vec<char> = collapsed.chars().collect();
+    let start = match_char.saturating_sub(20);
+    let end = (match_char + 60).min(chars.len());
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.extend(&chars[start..end]);
+    if end < chars.len() {
+        out.push('…');
+    }
+    Some(out)
 }
 
 #[cfg(test)]

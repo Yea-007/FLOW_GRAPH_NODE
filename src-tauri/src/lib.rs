@@ -6,7 +6,7 @@ mod lan_sync;
 use services::notes::{
     default_store, read_file_base64, AppConfig, AppError, HistoryEntry, Note, NoteDropPosition,
     NoteGroupTarget, NoteIcon, NoteMetadata, NoteReorderEntry, ReloadedNoteTree, SaveNoteRequest,
-    StyleDocument, TrashEntry,
+    SearchHit, StyleDocument, TrashEntry,
 };
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter};
@@ -19,6 +19,11 @@ fn app_name() -> &'static str {
 #[tauri::command]
 fn notes_list() -> Result<Vec<NoteMetadata>, AppError> {
     default_store()?.list_notes()
+}
+
+#[tauri::command]
+fn notes_search(query: String) -> Result<Vec<SearchHit>, AppError> {
+    default_store()?.search_notes(&query)
 }
 
 #[tauri::command]
@@ -229,6 +234,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_name,
             notes_list,
+            notes_search,
             notes_get,
             notes_save_canvas,
             notes_import_canvas,

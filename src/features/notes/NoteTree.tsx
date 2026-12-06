@@ -69,6 +69,8 @@ interface NoteTreeProps {
   allNotes: NoteMetadata[];
   selectedId: string | null;
   hoveredId: string | null;
+  snippets?: ReadonlyMap<string, string>;
+  searchQuery?: string;
   onSelectNote: (id: string) => void;
   onHoverNote: (id: string | null) => void;
   onContextMenu: (event: MouseEvent<HTMLDivElement>, noteId: string) => void;
@@ -77,11 +79,34 @@ interface NoteTreeProps {
   onMoveNote: (noteId: string, targetId: string, position: NoteDropPosition) => void;
 }
 
+function HighlightedSnippet({ text, query }: { text: string; query: string }) {
+  const trimmed = query.trim();
+  if (!trimmed) return <>{text}</>;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
+  const lower = trimmed.toLowerCase();
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.toLowerCase() === lower ? (
+          <mark key={index} className="rounded-xs bg-bamboo-mist px-0.5 text-bamboo">
+            {part}
+          </mark>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
 export function NoteTree({
   notes,
   allNotes,
   selectedId,
   hoveredId,
+  snippets,
+  searchQuery = "",
   onSelectNote,
   onHoverNote,
   onContextMenu,
@@ -256,6 +281,7 @@ export function NoteTree({
                   type="button"
                   data-note-action
                   aria-expanded={isExpanded}
+                  aria-label={`${isExpanded ? "收起" : "展开"} ${title}`}
                   onClick={(event) => {
                     event.stopPropagation();
                     toggleExpand(note.id);
@@ -264,6 +290,7 @@ export function NoteTree({
                   title={isExpanded ? "收起" : "展开"}
                 >
                   <svg
+                    aria-hidden="true"
                     width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                     strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
                     className={`transition-transform ${isExpanded ? "rotate-90" : ""}`}
@@ -313,6 +340,7 @@ export function NoteTree({
               <button
                 type="button"
                 data-note-action
+                aria-label={`在 ${title} 下新建子笔记`}
                 onClick={(event) => {
                   event.stopPropagation();
                   onCreateChild(note.id);
@@ -320,11 +348,16 @@ export function NoteTree({
                 className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-ink-ghost opacity-0 transition-all group-hover:opacity-100 hover:bg-bamboo-mist/50 hover:text-bamboo focus-visible:opacity-100"
                 title="新建子笔记"
               >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                <svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                   <path d="M12 5v14M5 12h14" />
                 </svg>
               </button>
             </div>
+            {searchQuery.trim() && snippets?.get(note.id) && (
+              <p className="mt-0.5 truncate pl-10 text-[11px] text-ink-faint">
+                <HighlightedSnippet text={snippets.get(note.id)!} query={searchQuery} />
+              </p>
+            )}
           </div>
 
           {hasChildren && isExpanded && <div>{renderNodes(note.children, level + 1)}</div>}

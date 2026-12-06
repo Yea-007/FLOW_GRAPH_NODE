@@ -29,6 +29,7 @@ import {
   listNotes,
   moveNote,
   reloadNoteTree,
+  searchNotes,
   setNoteIcon,
   updateNote,
   saveNoteStyles,
@@ -268,6 +269,8 @@ export function MainWindow({
   const [notes, setNotes] = useState<NoteMetadata[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchHits, setSearchHits] = useState<Map<string, string>>(() => new Map());
+  const searchRequestRef = useRef(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [content, setContent] = useState("");
   const [title, setTitle] = useState("");
@@ -382,10 +385,31 @@ export function MainWindow({
   );
   const iconPickerTarget = notes.find((note) => note.id === iconPicker?.noteId);
 
-  const filteredNotes = useMemo(
-    () => filterNotes(notes, searchQuery),
-    [notes, searchQuery],
-  );
+  useEffect(() => {
+    const reqId = ++searchRequestRef.current;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSearchHits(new Map());
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void searchNotes(trimmed)
+        .then((hits) => {
+          if (searchRequestRef.current !== reqId) return;
+          setSearchHits(new Map(hits.map((hit) => [hit.id, hit.snippet])));
+        })
+        .catch(() => {
+          if (searchRequestRef.current === reqId) setSearchHits(new Map());
+        });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const filteredNotes = useMemo(() => {
+    if (!searchQuery.trim()) return notes;
+    const metaIds = new Set(filterNotes(notes, searchQuery).map((note) => note.id));
+    return notes.filter((note) => metaIds.has(note.id) || searchHits.has(note.id));
+  }, [notes, searchQuery, searchHits]);
 
   const noteTree = useMemo(
     () => buildNoteTree(filteredNotes),
@@ -983,11 +1007,14 @@ export function MainWindow({
               </span>
             )}
             <button
+              type="button"
               onClick={() => void handleOpenNotepad()}
               className="w-10 h-11 flex items-center justify-center text-ink-ghost hover:text-bamboo hover:bg-bamboo-mist/50 transition-all cursor-pointer"
               title="快捷便签"
+              aria-label="快捷便签"
             >
               <svg
+                aria-hidden="true"
                 width="14"
                 height="14"
                 viewBox="0 0 24 24"
@@ -1004,36 +1031,42 @@ export function MainWindow({
             <div className="w-px h-4 bg-paper-deep/30 mx-0.5" />
 
             <button
+              type="button"
               onClick={handleMinimize}
               className="w-11 h-11 flex items-center justify-center text-ink-ghost hover:text-ink-soft hover:bg-paper-warm transition-all cursor-pointer"
               title="最小化"
+              aria-label="最小化"
             >
-              <svg width="12" height="12" viewBox="0 0 12 12">
+              <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
                 <rect x="1" y="5.5" width="10" height="1" fill="currentColor" rx="0.5" />
               </svg>
             </button>
             <button
+              type="button"
               onClick={handleMaximize}
               className="w-11 h-11 flex items-center justify-center text-ink-ghost hover:text-ink-soft hover:bg-paper-warm transition-all cursor-pointer"
               title={isMaximized ? "还原" : "最大化"}
+              aria-label={isMaximized ? "还原" : "最大化"}
             >
               {isMaximized ? (
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
+                <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
                   <rect x="3" y="3" width="7" height="7" rx="1" />
                   <path d="M3 5H2V2a1 1 0 0 1 1-1h5v1" />
                 </svg>
               ) : (
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
+                <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2">
                   <rect x="1.5" y="1.5" width="9" height="9" rx="1.5" />
                 </svg>
               )}
             </button>
             <button
+              type="button"
               onClick={handleClose}
               className="w-11 h-11 flex items-center justify-center text-ink-ghost hover:text-red-500 hover:bg-danger-bg transition-all cursor-pointer"
               title="关闭"
+              aria-label="关闭"
             >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+              <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
                 <path d="M2 2l8 8M10 2l-8 8" />
               </svg>
             </button>
@@ -1050,6 +1083,7 @@ export function MainWindow({
             selectedId={selectedId}
             hoveredId={hoveredId}
             searchQuery={searchQuery}
+            snippets={searchHits}
             isLoading={isLoading}
             onSearchChange={setSearchQuery}
             onNewNote={(kind) => void handleNewNote(kind)}
@@ -1071,11 +1105,14 @@ export function MainWindow({
             <div className="flex items-center justify-between px-4 h-10 border-b border-paper-deep/20 shrink-0 bg-paper/20">
               <div className="flex items-center gap-1">
                 <button
+                  type="button"
                   onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
                   className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-ghost hover:text-ink-faint hover:bg-paper-warm transition-all cursor-pointer"
                   title={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
+                  aria-label={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
                 >
                   <svg
+                    aria-hidden="true"
                     width="14"
                     height="14"
                     viewBox="0 0 24 24"
@@ -1271,8 +1308,10 @@ export function MainWindow({
                       <select aria-label="段落样式" defaultValue="" onChange={(e) => { if (contentRef.current && e.target.value) applyHeading(contentRef.current, e.target.value, formatContent, markDirty); e.target.value = ""; }} className="format-select"><option value="" disabled>段落</option><option value="0">正文</option>{[1,2,3,4,5,6].map(n => <option key={n} value={n}>标题 {n}</option>)}</select>
                       {toolbarButtons.map((button) => (
                         <button
+                          type="button"
                           key={button.label}
                           title={button.title}
+                          aria-label={button.title}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => {
                             if (contentRef.current) {

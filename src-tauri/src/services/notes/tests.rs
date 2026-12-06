@@ -722,3 +722,40 @@ fn rebuild_metadata_ignores_trash_and_history_directories() {
     assert_eq!(listed[0].id, kept.id);
 }
 
+#[test]
+fn search_notes_matches_markdown_and_canvas_body_case_insensitively() {
+    let store = NoteStore::new(test_root("full-text-search"));
+    let md = store
+        .create_note(SaveNoteRequest {
+            title: "课程目录".into(),
+            content: "第一段是导论。\n第二段重点讲解 FourierTransform 频域分析方法。".into(),
+            parent_id: None,
+        })
+        .unwrap();
+    let canvas_req: CanvasRequest = serde_json::from_value(serde_json::json!({
+        "title": "实验草图",
+        "boxes": [
+            { "id": "b1", "x": 20, "y": 20, "width": 200, "text": "画布框内的关键词 QuartzNeedle" }
+        ]
+    }))
+    .unwrap();
+    let canvas = store.save_canvas(None, canvas_req).unwrap();
+
+    assert!(store.search_notes("   ").unwrap().is_empty());
+
+    let md_hits = store.search_notes("fouriertransform").unwrap();
+    assert_eq!(md_hits.len(), 1);
+    assert_eq!(md_hits[0].id, md.id);
+    assert!(md_hits[0].snippet.contains("FourierTransform"));
+
+    let canvas_hits = store.search_notes("quartzneedle").unwrap();
+    assert_eq!(canvas_hits.len(), 1);
+    assert_eq!(canvas_hits[0].id, canvas.id);
+    assert!(canvas_hits[0].snippet.contains("QuartzNeedle"));
+
+    let title_hits = store.search_notes("课程目录").unwrap();
+    assert_eq!(title_hits.len(), 1);
+    assert_eq!(title_hits[0].id, md.id);
+}
+
+

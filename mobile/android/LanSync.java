@@ -6,7 +6,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.sqlite.SQLiteDatabase;
 import android.text.InputType;
+import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.EOFException;
@@ -24,6 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 final class LanSync {
+    private static final String PREF_AUTO_SYNC = "autoSync";
     private final Activity activity;
     private final Notes notes;
     private final MarkdownImages markdownImages;
@@ -55,12 +59,28 @@ final class LanSync {
         }
         String[] fields = saved.split(":", -1);
         String host = fields.length == 4 ? fields[1] : "已配对";
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(16 * activity.getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, 0);
+        CheckBox autoCheck = new CheckBox(activity);
+        autoCheck.setText("启动时自动同步");
+        autoCheck.setChecked(prefs.getBoolean(PREF_AUTO_SYNC, false));
+        autoCheck.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean(PREF_AUTO_SYNC, checked).apply());
+        box.addView(autoCheck);
         new AlertDialog.Builder(activity).setTitle("局域网同步")
             .setMessage("电脑 " + host + "\n\n双向同步 Markdown 和自由笔记。两端同时修改时保留冲突副本。")
+            .setView(box)
             .setNegativeButton("关闭", null)
             .setNeutralButton("更换配对", (dialog, which) -> pairingDialog())
-            .setPositiveButton("立即同步", (dialog, which) -> start(saved))
+            .setPositiveButton("立即同步", (dialog, which) -> start(saved, false))
             .show();
+    }
+
+    void autoSyncOnLaunch() {
+        if (closed || running || !prefs.getBoolean(PREF_AUTO_SYNC, false)) return;
+        String saved = prefs.getString("pairing", "");
+        if (!saved.isEmpty()) start(saved, true);
     }
 
     private void pairingDialog() {
@@ -72,11 +92,11 @@ final class LanSync {
             .setMessage("在电脑花笺的「设置 → 局域网同步」开启服务，再粘贴配对码。首次同步会交换两端已有笔记。")
             .setView(code)
             .setNegativeButton("取消", null)
-            .setPositiveButton("配对并同步", (dialog, which) -> start(code.getText().toString().trim()))
+            .setPositiveButton("配对并同步", (dialog, which) -> start(code.getText().toString().trim(), false))
             .show();
     }
 
-    private void start(String code) {
+    private void start(String code, boolean autoMode) {
         final LanProtocol client;
         try {
             client = LanProtocol.fromCode(code);
@@ -112,8 +132,19 @@ final class LanSync {
                 running = false;
                 progress.dismiss();
                 refresh.run();
-                message(failure == null && counts.skipped == 0 ? "同步完成" : "同步未全部完成",
-                    counts.summary() + (failure == null ? "" : "\n\n" + failure));
+                if (autoMode) {
+                    if (failure != null) {
+                        Toast.makeText(activity, "自动同步未完成，可稍后手动同步", Toast.LENGTH_SHORT).show();
+                    } else if (counts.sent == 0 && counts.received == 0 && counts.conflicts == 0
+                            && counts.images == 0 && counts.skipped == 0) {
+                        Toast.makeText(activity, "已是最新", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(activity, counts.summary(), Toast.LENGTH_LONG).show();
+                    }
+                } else {
+                    message(failure == null && counts.skipped == 0 ? "同步完成" : "同步未全部完成",
+                        counts.summary() + (failure == null ? "" : "\n\n" + failure));
+                }
             });
         });
     }

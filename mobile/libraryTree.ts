@@ -16,7 +16,12 @@ interface LibraryRow {
   path?: string;
 }
 
-export function libraryRows(entries: Entry[], expanded: ReadonlySet<string>, search: string): LibraryRow[] {
+export function libraryRows(
+  entries: Entry[],
+  expanded: ReadonlySet<string>,
+  search: string,
+  matchedIds?: ReadonlySet<string>,
+): LibraryRow[] {
   const notes = new Map(entries.map(note => [note.id, note]));
   const children = new Map<string, Entry[]>();
   const roots: Entry[] = [];
@@ -44,7 +49,7 @@ export function libraryRows(entries: Entry[], expanded: ReadonlySet<string>, sea
         path.unshift(getDisplayTitle(group));
         parent = group.parentId;
       }
-      const matches = [note.title, note.preview, ...path].join(" ").toLocaleLowerCase().includes(query);
+      const matches = matchedIds?.has(note.id) || [note.title, note.preview, ...path].join(" ").toLocaleLowerCase().includes(query);
       return matches ? [{ note, depth: 0, hasChildren: false, path: path.join(" / ") }] : [];
     });
   }

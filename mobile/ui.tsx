@@ -16,11 +16,24 @@ interface Page extends CanvasContent {
   id: string; kind: "markdown" | "canvas"; title: string; content: string; updated: number;
 }
 interface Native {
-  list(): string; read(id: string): string; save(page: string): string; remove(id: string): string;
+  list(): string; search?(query: string): string; read(id: string): string; save(page: string): string; remove(id: string): string;
   imageReferences(id: string): string;
   updates(): void; sync(): void; version(): string; openLink(url: string): void;
   saveAttachment(name: string, data: string): void;
 }
+type MobilePalette = "bamboo" | "sea" | "rouge";
+function readSavedPalette(): MobilePalette {
+  try {
+    const saved = localStorage.getItem("floral-palette");
+    return saved === "sea" || saved === "rouge" ? saved : "bamboo";
+  } catch {
+    return "bamboo";
+  }
+}
+function applyMobilePalette(palette: MobilePalette) {
+  document.documentElement.dataset.palette = palette;
+}
+applyMobilePalette(readSavedPalette());
 declare global { interface Window { Floral: Native; floralBack: () => boolean; floralRefreshLibrary: () => void } }
 // Older Android WebViews provide secure random bytes before they provide randomUUID.
 if (!crypto.randomUUID) {
@@ -50,6 +63,9 @@ function MobileApp() {
   const [editing, setEditing] = useState(false);
   const [mode, setMode] = useState<"write" | "read" | "layout">("read");
   const [search, setSearch] = useState("");
+  const [matchedIds, setMatchedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [palette, setPalette] = useState<MobilePalette>(readSavedPalette);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -63,6 +79,20 @@ function MobileApp() {
     catch { setError("笔记库读取失败，请重新打开花笺。"); }
   }
   useEffect(loadList, []);
+  useEffect(() => {
+    applyMobilePalette(palette);
+    try { localStorage.setItem("floral-palette", palette); } catch { /* ignore storage failure */ }
+  }, [palette]);
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) { setMatchedIds(new Set()); return; }
+    try {
+      const raw = window.Floral.search?.(trimmed);
+      setMatchedIds(new Set(raw ? (JSON.parse(raw) as string[]) : []));
+    } catch {
+      setMatchedIds(new Set());
+    }
+  }, [search, entries]);
 
   function save(next: Page) {
     if (!editEnabled.current) return false;
@@ -172,15 +202,21 @@ function MobileApp() {
     {error} {page && editing && dirty.current && <button onClick={() => save(page)}>重试保存</button>}
   </div>;
   if (!page) {
-    const rows = libraryRows(entries, expanded, search);
+    const rows = libraryRows(entries, expanded, search, matchedIds);
     return <main className="library">
       <header><span className="brand">花笺</span><div className="library-actions">
+        <button className="version" onClick={() => setPaletteOpen(open => !open)} aria-expanded={paletteOpen}>外观</button>
         <button className="version" onClick={() => window.Floral.sync()}>局域网同步</button>
         <button className="version" onClick={() => window.Floral.updates()}>版本与更新 · {window.Floral.version()}</button>
       </div></header>
+      {paletteOpen && <div className="palette-bar" role="group" aria-label="主题配色">
+        {([["bamboo", "竹青"], ["sea", "海盐"], ["rouge", "胭脂"]] as const).map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={palette === id} onClick={() => { setPalette(id); setPaletteOpen(false); }}>{label}</button>
+        ))}
+      </div>}
       <h1>笔记库</h1>
       <label className="search"><span aria-hidden="true">⌕</span>
-        <input aria-label="搜索笔记" value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索标题或摘要"/>
+        <input aria-label="搜索标题和正文" value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索标题和正文"/>
       </label>
       <div className="create">
         <button onClick={() => void create("markdown")}>＋ Markdown</button>

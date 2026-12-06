@@ -137,8 +137,10 @@ export function SettingsPanel({
           onClick={onClose}
           className="w-7 h-7 flex items-center justify-center rounded-lg text-ink-ghost hover:text-ink-soft hover:bg-paper-warm transition-colors cursor-pointer"
           title="关闭设置"
+          aria-label="关闭设置"
         >
           <svg
+            aria-hidden="true"
             width="12"
             height="12"
             viewBox="0 0 12 12"

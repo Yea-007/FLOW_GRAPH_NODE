@@ -82,6 +82,22 @@ final class Notes extends SQLiteOpenHelper {
             db.endTransaction();
         }
     }
+    String search(String query) {
+        String trimmed = query == null ? "" : query.trim();
+        if (trimmed.isEmpty()) return "[]";
+        String escaped = trimmed
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_");
+        String pattern = "%" + escaped + "%";
+        JSONArray ids = new JSONArray();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id FROM notes WHERE title LIKE ? ESCAPE '\\' OR document LIKE ? ESCAPE '\\' LIMIT 200",
+                new String[]{pattern, pattern})) {
+            while (c.moveToNext()) ids.put(c.getString(0));
+        }
+        return ids.toString();
+    }
     String read(String id) { return DatabaseUtils.stringForQuery(getReadableDatabase(),"SELECT document FROM notes WHERE id=?",new String[]{id}); }
     boolean hasNote(String id) {
         return DatabaseUtils.longForQuery(getReadableDatabase(), "SELECT EXISTS(SELECT 1 FROM notes WHERE id=?)", new String[]{id}) != 0;
