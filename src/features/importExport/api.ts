@@ -57,9 +57,9 @@ function markdownFileName(title: string): string {
 }
 
 function safeFileStem(value: string): string {
-  return value
-    .trim()
-    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "_")
+  return Array.from(value.trim(), (ch) => (ch.charCodeAt(0) < 32 ? "?" : ch))
+    .join("")
+    .replace(/[<>:"/\\|?*]+/g, "_")
     .replace(/\s+/g, "_")
     .replace(/_+/g, "_")
     .replace(/^_+|_+$/g, "")

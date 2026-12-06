@@ -7,7 +7,7 @@ const drop = new Set("script style iframe object embed svg math template img lin
 const styles = ["color", "background-color", "font-family", "font-size", "font-weight", "font-style",
   "text-decoration-line", "text-decoration", "vertical-align", "text-align", "line-height",
   "margin-left", "padding-left", "list-style-type"];
-const safeCss = /^[\p{L}\p{N}\s#%.,'"()\-]+$/u;
+const safeCss = /^[\p{L}\p{N}\s#%.,'"()-]+$/u;
 
 // Rebuild allowed markup in an inert template. Canvas files may come from outside the library.
 export function cleanCanvasHtml(html: string) {

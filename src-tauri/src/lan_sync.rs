@@ -62,7 +62,7 @@ enum Request {
     },
     Put {
         library: String,
-        page: SyncPage,
+        page: Box<SyncPage>,
         expected: Option<String>,
     },
 }
@@ -277,7 +277,7 @@ impl Server {
             Request::Get { id, .. } => serde_json::to_value(self.store.sync_get(&id)?)?,
             Request::Images { id, .. } => serde_json::to_value(self.store.sync_images(&id)?)?,
             Request::Put { page, expected, .. } => {
-                let result = self.store.sync_put(page, expected)?;
+                let result = self.store.sync_put(*page, expected)?;
                 if let Some(id) = &result.changed_id {
                     let _ = self.app.emit("notes-changed", id);
                 }

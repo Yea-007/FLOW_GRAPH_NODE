@@ -35,18 +35,7 @@ final class Updates {
     String name(){return installed.versionName;}
     private static long code(PackageInfo info){return Build.VERSION.SDK_INT>=28?info.getLongVersionCode():info.versionCode;}
     static String normalize(String value) throws Exception {
-        URI u = new URI(value.trim());
-        String host=u.getHost();
-        if(!"http".equals(u.getScheme()) || host==null || !host.matches("[0-9]+(\\.[0-9]+){3}") ||
-           u.getPort()<1 || u.getPort()>65535 || u.getUserInfo()!=null || u.getRawQuery()!=null || u.getFragment()!=null ||
-           !(u.getRawPath().isEmpty()||"/".equals(u.getRawPath()))) throw new IOException("请输入电脑上显示的完整局域网地址和端口");
-        String[] parts=host.split("\\.");
-        int[] ip=new int[4];
-        for(int i=0;i<4;i++){
-            ip[i]=Integer.parseInt(parts[i]);if(ip[i]>255 || !Integer.toString(ip[i]).equals(parts[i]))throw new IOException("地址无效");
-        }
-        if(!(ip[0]==10 || ip[0]==172&&ip[1]>=16&&ip[1]<=31 || ip[0]==192&&ip[1]==168)) throw new IOException("请选择电脑的局域网地址");
-        return "http://"+host+":"+u.getPort();
+        return LanProtocol.normalizeLanUrl(value);
     }
     void confirmSource(String raw){
         final String url;

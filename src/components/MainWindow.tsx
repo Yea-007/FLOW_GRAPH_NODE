@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { CanvasEditor } from "../features/canvas/CanvasEditor";
 import { canvasContent, canvasSummary, readDefaultBackground } from "../features/canvas/canvasModel";
@@ -21,6 +20,7 @@ import type { AppConfig, ViewMode } from "../features/settings/types";
 import { normalizeTileColor } from "../features/settings/tileColor";
 import { SettingsPanel } from "./SettingsPanel";
 import { SlidingButtonGroup } from "./SlidingButtonGroup";
+import { LibrarySidebar } from "./LibrarySidebar";
 import {
   createNote,
   deleteNote,
@@ -48,20 +48,14 @@ import {
   noteContextMenuItems,
   type NoteContextMenuAction,
 } from "../features/notes/noteContextMenu";
-import { NoteTree } from "../features/notes/NoteTree";
+import { useNoteContextMenu } from "../features/notes/useNoteContextMenu";
 import { NoteIconPicker, type NoteIconAnchor } from "../features/notes/NoteIconPicker";
 import { BookmarkIcon, BookmarkMenu } from "../features/notes/BookmarkMenu";
 import { rebaseBookmarks, sourceLines } from "../features/notes/bookmarks";
 import type { NoteBookmark } from "../features/notes/bookmarks";
 import { ResizeHandle } from "./ResizeHandle";
 import { openNotepadWindow, openTileWindow } from "../features/windows/api";
-import {
-  closeCurrentWindow,
-  minimizeCurrentWindow,
-  toggleMaximizeCurrentWindow,
-  isCurrentWindowMaximized,
-  startCurrentWindowDrag,
-} from "../features/windows/controls";
+import { useWindowChrome } from "../features/windows/useWindowChrome";
 
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 
@@ -70,12 +64,6 @@ type ReloadState =
   | { id: string; phase: "complete"; message: string; warning: boolean };
 
 interface WorkspaceDocument extends EditorDocument { canvas?: CanvasContent }
-
-interface NoteMenuState {
-  x: number;
-  y: number;
-  noteId: string;
-}
 
 const saveStateLabel: Record<SaveState, string> = {
   idle: "未选择",
@@ -288,8 +276,12 @@ export function MainWindow({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [noteMenu, setNoteMenu] = useState<NoteMenuState | null>(null);
-  const [noteMenuClosing, setNoteMenuClosing] = useState(false);
+  const {
+    noteMenu,
+    noteMenuClosing,
+    handleOpenNoteMenu,
+    closeNoteMenu,
+  } = useNoteContextMenu(setHoveredId);
   const [iconPicker, setIconPicker] = useState<{ noteId: string; anchor: NoteIconAnchor } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
   const [settingsConfig, setSettingsConfig] = useState<AppConfig | null>(
@@ -550,32 +542,6 @@ export function MainWindow({
       cancelled = true;
     };
   }, [applyNote, clearCurrentNote, initialNoteId, setViewMode]);
-
-  useEffect(() => {
-    function closeNoteMenu() {
-      setNoteMenuClosing(true);
-    }
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") closeNoteMenu();
-    }
-
-    document.addEventListener("mousedown", closeNoteMenu);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", closeNoteMenu);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!noteMenuClosing || !noteMenu) return;
-    const timer = window.setTimeout(() => {
-      setNoteMenu(null);
-      setNoteMenuClosing(false);
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [noteMenuClosing, noteMenu]);
 
   const saveCurrentNote = useCallback(async () => {
     if (!selectedId) return null;
@@ -889,27 +855,6 @@ export function MainWindow({
     setNotes((current) => current.map((note) => (note.id === noteId ? { ...note, icon } : note)));
   };
 
-  const handleOpenNoteMenu = (
-    event: MouseEvent<HTMLElement>,
-    noteId: string,
-  ) => {
-    event.preventDefault();
-    event.stopPropagation();
-
-    const menuWidth = 168;
-    const menuHeight = noteContextMenuItems.length * 30 + 20;
-    const x = Math.min(event.clientX, window.innerWidth - menuWidth - 4);
-    const y = Math.min(event.clientY, window.innerHeight - menuHeight - 4);
-
-    setNoteMenuClosing(false);
-    setHoveredId(noteId);
-    setNoteMenu({
-      x: Math.max(4, x),
-      y: Math.max(4, y),
-      noteId,
-    });
-  };
-
   const handleExportNote = async (note: NoteMetadata) => {
     setErrorMessage(null);
     try {
@@ -927,7 +872,7 @@ export function MainWindow({
 
   const handleNoteMenuAction = (action: NoteContextMenuAction) => {
     const note = noteMenuTarget;
-    setNoteMenuClosing(true);
+    closeNoteMenu();
     if (!note) return;
 
     if (action === "newCanvasChild") { void handleNewNote("canvas", note.id); return; }
@@ -967,12 +912,6 @@ export function MainWindow({
     }
   };
 
-  const [isMaximized, setIsMaximized] = useState(false);
-
-  useEffect(() => {
-    void isCurrentWindowMaximized().then(setIsMaximized);
-  }, []);
-
   const handlePinEntry = async () => {
     if (!selectedId) return;
     if (!(await canLeaveNote())) return;
@@ -985,33 +924,14 @@ export function MainWindow({
     }
   };
 
-  const handleTitleBarDrag = (event: MouseEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest("button")) return;
-    void startCurrentWindowDrag().catch(() => undefined);
-  };
-
-  const toggleMaximize = () => {
-    void toggleMaximizeCurrentWindow().then(() =>
-      isCurrentWindowMaximized().then(setIsMaximized),
-    );
-  };
-
-  const handleTitleBarDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest("button")) return;
-    toggleMaximize();
-  };
-
-  const handleMinimize = () => {
-    void minimizeCurrentWindow();
-  };
-
-  const handleMaximize = () => {
-    toggleMaximize();
-  };
-
-  const handleClose = async () => {
-    if (await canLeaveNote()) await closeCurrentWindow();
-  };
+  const {
+    isMaximized,
+    handleTitleBarDrag,
+    handleTitleBarDoubleClick,
+    handleMinimize,
+    handleMaximize,
+    handleClose,
+  } = useWindowChrome(canLeaveNote);
 
   const handleSidebarResize = useCallback((delta: number) => {
     setSidebarWidth((prev) =>
@@ -1119,91 +1039,27 @@ export function MainWindow({
         </div>
 
         <div className="flex flex-1 min-h-0">
-          <div
-            inert={sidebarCollapsed}
-            className={`border-r border-paper-deep/30 bg-paper/40 flex flex-col shrink-0 overflow-hidden ${
-              sidebarCollapsed ? "w-0" : ""
-            }`}
-            style={{
-              width: sidebarCollapsed ? 0 : sidebarWidth,
-              transition: sidebarCollapsed ? "width 600ms" : "none",
-            }}
-          >
-            <div className="library-heading"><h2>笔记库</h2><span>{notes.length} 篇</span></div>
-            <div className="library-create">
-              <button onClick={() => void handleNewNote()} title="新建 Markdown 笔记"><b aria-hidden="true">＋</b> Markdown</button>
-              <button onClick={() => void handleNewNote("canvas")} title="新建自由笔记"><b aria-hidden="true">▦</b> 自由笔记</button>
-            </div>
-            <div className="px-3 pt-3 pb-2 shrink-0">
-              <div className="flex items-center gap-2 px-2.5 h-8 rounded-lg bg-paper-warm/80 border border-paper-deep/40 focus-within:border-bamboo/30 focus-within:bg-cloud transition-all">
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  className="text-ink-ghost shrink-0"
-                >
-                  <circle cx="11" cy="11" r="8" />
-                  <path d="m21 21-4.35-4.35" />
-                </svg>
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="搜索笔记…"
-                  className="flex-1 text-[12px] font-body text-ink placeholder:text-ink-ghost/60 bg-transparent"
-                />
-                {searchQuery && (
-                  <button
-                    onClick={() => setSearchQuery("")}
-                    className="text-ink-ghost hover:text-ink-faint transition-colors cursor-pointer"
-                    title="清空搜索"
-                  >
-                    <svg
-                      width="10"
-                      height="10"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="3"
-                      strokeLinecap="round"
-                    >
-                      <path d="M18 6L6 18M6 6l12 12" />
-                    </svg>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {!isLoading && filteredNotes.length > 0 ? (
-              <NoteTree
-                notes={noteTree}
-                allNotes={notes}
-                selectedId={selectedId}
-                hoveredId={hoveredId}
-                onSelectNote={(id) => void handleSelectNote(id)}
-                onHoverNote={setHoveredId}
-                onContextMenu={handleOpenNoteMenu}
-                onChangeIcon={(noteId, button) => setIconPicker({ noteId, anchor: button.getBoundingClientRect() })}
-                onCreateChild={handleCreateChildNote}
-                onMoveNote={handleMoveNote}
-              />
-            ) : !isLoading ? (
-              <div className="px-3 py-8 text-center text-[12px] text-ink-ghost leading-relaxed">
-                {searchQuery ? "没有匹配的笔记" : "还没有笔记"}
-              </div>
-            ) : null}
-            <div className="library-footer">
-              <details><summary>导入笔记</summary><div>
-                <button onClick={e => { e.currentTarget.closest("details")!.open = false; void handleImportNote(); }}>导入 Markdown</button>
-                <button onClick={e => { e.currentTarget.closest("details")!.open = false; void handleImportNote("canvas"); }}>导入自由笔记</button>
-              </div></details>
-              <button title="设置" onClick={() => void handleOpenSettings()}>设置</button>
-            </div>
-          </div>
+          <LibrarySidebar
+            collapsed={sidebarCollapsed}
+            width={sidebarWidth}
+            notes={notes}
+            filteredNotes={filteredNotes}
+            noteTree={noteTree}
+            selectedId={selectedId}
+            hoveredId={hoveredId}
+            searchQuery={searchQuery}
+            isLoading={isLoading}
+            onSearchChange={setSearchQuery}
+            onNewNote={(kind) => void handleNewNote(kind)}
+            onSelectNote={(id) => void handleSelectNote(id)}
+            onHoverNote={setHoveredId}
+            onContextMenu={handleOpenNoteMenu}
+            onChangeIcon={(noteId, button) => setIconPicker({ noteId, anchor: button.getBoundingClientRect() })}
+            onCreateChild={(parentId) => void handleCreateChildNote(parentId)}
+            onMoveNote={handleMoveNote}
+            onImportNote={(kind) => void handleImportNote(kind)}
+            onOpenSettings={() => void handleOpenSettings()}
+          />
 
           {!sidebarCollapsed && (
             <ResizeHandle onDrag={handleSidebarResize} />

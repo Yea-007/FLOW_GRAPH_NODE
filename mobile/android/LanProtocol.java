@@ -68,12 +68,35 @@ final class LanProtocol {
         return cipher;
     }
 
+    static String normalizeLanUrl(String value) throws Exception {
+        URI u = new URI(value.trim());
+        String host = u.getHost();
+        if (!"http".equals(u.getScheme()) || host == null || !host.matches("[0-9]+(\\.[0-9]+){3}")
+            || u.getPort() < 1 || u.getPort() > 65535 || u.getUserInfo() != null
+            || u.getRawQuery() != null || u.getFragment() != null
+            || !(u.getRawPath().isEmpty() || "/".equals(u.getRawPath()))) {
+            throw new IOException("请输入电脑上显示的完整局域网地址和端口");
+        }
+        String[] parts = host.split("\\.");
+        int[] ip = new int[4];
+        for (int i = 0; i < 4; i++) {
+            ip[i] = Integer.parseInt(parts[i]);
+            if (ip[i] > 255 || !Integer.toString(ip[i]).equals(parts[i])) {
+                throw new IOException("地址无效");
+            }
+        }
+        if (!(ip[0] == 10 || ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31 || ip[0] == 192 && ip[1] == 168)) {
+            throw new IOException("请选择电脑的局域网地址");
+        }
+        return "http://" + host + ":" + u.getPort();
+    }
+
     static LanProtocol fromCode(String raw) throws Exception {
         String[] parts = raw.trim().split(":", -1);
         if (parts.length != 4 || !"FLORAL1".equals(parts[0]) || !parts[3].matches("[A-Za-z0-9_-]{43}")) {
             throw new IOException("请粘贴电脑花笺显示的完整配对码");
         }
-        URI address = URI.create(Updates.normalize("http://" + parts[1] + ":" + parts[2]));
+        URI address = URI.create(normalizeLanUrl("http://" + parts[1] + ":" + parts[2]));
         byte[] key = Base64.getUrlDecoder().decode(parts[3]);
         if (key.length != 32) throw new IOException("配对码长度不正确");
         return new LanProtocol(address.getHost(), address.getPort(), key);

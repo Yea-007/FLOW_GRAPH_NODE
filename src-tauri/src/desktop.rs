@@ -570,6 +570,7 @@ fn open_tile_window_now(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn open_or_focus_window(
     app: &AppHandle,
     label: &str,

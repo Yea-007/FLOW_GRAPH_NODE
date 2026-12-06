@@ -223,7 +223,7 @@ fn valid_color(value: &str) -> bool {
 
 fn valid_base64(value: &str) -> bool {
     value.len() <= MAX_ASSET_BASE64
-        && value.len() % 4 == 0
+        && value.len().is_multiple_of(4)
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))

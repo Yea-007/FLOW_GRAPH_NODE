@@ -22,6 +22,7 @@ def run(*args):
 
 
 def build():
+    run(shutil.which("python") or "python", "-X", "utf8", MOBILE / "test_java.py")
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", type=Path)
     parser.add_argument("--version-file", type=Path, default=MOBILE / "version.json")
