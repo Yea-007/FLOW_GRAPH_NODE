@@ -4,8 +4,9 @@ pub mod services;
 mod lan_sync;
 
 use services::notes::{
-    default_store, read_file_base64, AppConfig, AppError, Note, NoteDropPosition, NoteGroupTarget,
-    NoteIcon, NoteMetadata, NoteReorderEntry, ReloadedNoteTree, SaveNoteRequest, StyleDocument,
+    default_store, read_file_base64, AppConfig, AppError, HistoryEntry, Note, NoteDropPosition,
+    NoteGroupTarget, NoteIcon, NoteMetadata, NoteReorderEntry, ReloadedNoteTree, SaveNoteRequest,
+    StyleDocument, TrashEntry,
 };
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter};
@@ -75,6 +76,46 @@ fn notes_save_styles(id: String, document: StyleDocument) -> Result<(), AppError
 #[tauri::command]
 fn notes_delete(id: String) -> Result<(), AppError> {
     default_store()?.delete_note(&id)
+}
+
+#[tauri::command]
+fn notes_history_list(id: String) -> Result<Vec<HistoryEntry>, AppError> {
+    default_store()?.history_list(&id)
+}
+
+#[tauri::command]
+fn notes_history_read(id: String, stamp: String) -> Result<String, AppError> {
+    default_store()?.history_read(&id, &stamp)
+}
+
+#[tauri::command]
+fn notes_history_restore(app: AppHandle, id: String, stamp: String) -> Result<Note, AppError> {
+    let note = default_store()?.history_restore(&id, &stamp)?;
+    let _ = app.emit("notes-changed", &note.id);
+    Ok(note)
+}
+
+#[tauri::command]
+fn notes_trash_list() -> Result<Vec<TrashEntry>, AppError> {
+    default_store()?.trash_list()
+}
+
+#[tauri::command]
+fn notes_trash_restore(app: AppHandle, key: String) -> Result<Note, AppError> {
+    let note = default_store()?.trash_restore(&key)?;
+    let _ = app.emit("notes-changed", &note.id);
+    Ok(note)
+}
+
+#[tauri::command]
+fn notes_trash_purge(key: Option<String>) -> Result<(), AppError> {
+    default_store()?.trash_purge(key.as_deref())
+}
+
+#[tauri::command]
+fn notes_backup_library(target: PathBuf) -> Result<String, AppError> {
+    let dest = default_store()?.backup_library(target)?;
+    Ok(dest.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -201,6 +242,13 @@ pub fn run() {
             notes_get_styles,
             notes_save_styles,
             notes_delete,
+            notes_history_list,
+            notes_history_read,
+            notes_history_restore,
+            notes_trash_list,
+            notes_trash_restore,
+            notes_trash_purge,
+            notes_backup_library,
             notes_import_markdown,
             notes_export_markdown,
             config_get,

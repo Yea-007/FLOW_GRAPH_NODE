@@ -306,7 +306,7 @@ export function NotePad({
       setErrorMessage(null);
       setIsExiting(false);
       setSurfaceMode("pad");
-      void refreshNotes().catch(() => undefined);
+      void refreshNotes().catch((error) => setErrorMessage(getErrorMessage(error)));
       void showCurrentWindow()
         .then(() => contentRef.current?.focus())
         .catch(() => undefined);

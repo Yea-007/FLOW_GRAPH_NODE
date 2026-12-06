@@ -5,7 +5,7 @@ import { ContentHistory } from "../src/features/markdown/contentHistory";
 import { CanvasText, readCanvasText } from "../src/features/canvas/CanvasText";
 import { canvasSummary, legacyPaper, readDefaultBackground } from "../src/features/canvas/canvasModel";
 import type { CanvasContent } from "../src/features/notes/types";
-import { countNoteChars, getDisplayTitle } from "../src/features/notes/noteUtils";
+import { countNoteChars, getDisplayTitle, isConflictCopy } from "../src/features/notes/noteUtils";
 import { libraryRows } from "./libraryTree";
 import type { Entry } from "./libraryTree";
 import { MarkdownReading } from "./MarkdownReading";
@@ -199,7 +199,7 @@ function MobileApp() {
                 </button>
               : <span className="kind library-kind" aria-hidden="true">{note.kind === "canvas" ? "▦" : "¶"}</span>}
             <button type="button" className="row" onClick={() => open(note.id)}>
-              <span><strong>{title}</strong>
+              <span><strong className="row-title"><span>{title}</span>{isConflictCopy(note.title) && <span className="conflict-badge" title="手机同步时两端都改过，这是保留的手机版本。合并后可删除此副本。" aria-label="手机同步时两端都改过，这是保留的手机版本。合并后可删除此副本。">冲突</span>}</strong>
                 {path && <small className="library-path">{path}</small>}
                 <small>{note.preview || (note.kind === "canvas" ? "自由笔记" : "Markdown")}</small>
               </span>

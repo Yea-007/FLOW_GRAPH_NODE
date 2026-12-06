@@ -492,3 +492,233 @@ fn exports_markdown_file_without_rewriting_content() {
         content
     );
 }
+
+#[test]
+fn snapshots_throttle_10_minutes_unless_forced_and_survive_renames() {
+    let store = NoteStore::new(test_root("history-throttle-rename"));
+    let created = store
+        .create_note(SaveNoteRequest {
+            title: "原标题".into(),
+            content: "第一版".into(),
+            parent_id: None,
+        })
+        .unwrap();
+
+    // First edit snapshots "第一版"
+    let edited1 = store
+        .update_note(
+            &created.id,
+            SaveNoteRequest {
+                title: "改名后".into(),
+                content: "第二版".into(),
+                parent_id: None,
+            },
+        )
+        .unwrap();
+    assert_ne!(created.file_name, edited1.file_name);
+
+    // Second edit within 10 minutes is throttled (still only 1 snapshot)
+    store
+        .update_note(
+            &created.id,
+            SaveNoteRequest {
+                title: "再改名".into(),
+                content: "第三版".into(),
+                parent_id: None,
+            },
+        )
+        .unwrap();
+    let entries = store.history_list(&created.id).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        store.history_read(&created.id, &entries[0].stamp).unwrap(),
+        "第一版"
+    );
+
+    // Restoring force-snapshots the current "第三版" before applying "第一版"
+    let restored = store.history_restore(&created.id, &entries[0].stamp).unwrap();
+    assert_eq!(restored.content, "第一版");
+    let after_restore = store.history_list(&created.id).unwrap();
+    assert_eq!(after_restore.len(), 2);
+    assert_eq!(
+        store.history_read(&created.id, &after_restore[0].stamp).unwrap(),
+        "第三版"
+    );
+}
+
+#[test]
+fn snapshots_prune_oldest_beyond_thirty() {
+    let store = NoteStore::new(test_root("history-prune-30"));
+    let note = store
+        .create_note(SaveNoteRequest {
+            title: "历史上限".into(),
+            content: "v0".into(),
+            parent_id: None,
+        })
+        .unwrap();
+    let path = store.note_path(&note.file_name);
+
+    for i in 1..=35 {
+        fs::write(&path, format!("version-{i}")).unwrap();
+        store
+            .snapshot_previous(&note.id, NoteKind::Markdown, &path, true)
+            .unwrap();
+    }
+
+    let entries = store.history_list(&note.id).unwrap();
+    assert_eq!(entries.len(), 30);
+    assert_eq!(
+        store.history_read(&note.id, &entries[0].stamp).unwrap(),
+        "version-35"
+    );
+    assert_eq!(
+        store.history_read(&note.id, &entries[29].stamp).unwrap(),
+        "version-6"
+    );
+}
+
+#[test]
+fn trash_restores_subtree_with_styles_and_reparents_orphans() {
+    let store = NoteStore::new(test_root("trash-subtree-restore"));
+    let parent = store
+        .create_note(SaveNoteRequest {
+            title: "父笔记".into(),
+            content: "父内容".into(),
+            parent_id: None,
+        })
+        .unwrap();
+    let child = store
+        .create_note(SaveNoteRequest {
+            title: "子笔记".into(),
+            content: "子内容".into(),
+            parent_id: Some(parent.id.clone()),
+        })
+        .unwrap();
+    let grandchild = store
+        .create_note(SaveNoteRequest {
+            title: "孙笔记".into(),
+            content: "孙内容".into(),
+            parent_id: Some(child.id.clone()),
+        })
+        .unwrap();
+    let styles = StyleDocument {
+        content: child.content.clone(),
+        ranges: vec![StyleRange {
+            start: 0,
+            end: 2,
+            color: Some("red".into()),
+            background: None,
+            size: None,
+        }],
+        bookmarks: Vec::new(),
+    };
+    store.save_note_styles(&child.id, styles.clone()).unwrap();
+
+    // Delete child (and grandchild) while parent still exists, then delete parent separately
+    store.delete_note(&child.id).unwrap();
+    assert_eq!(store.list_notes().unwrap().len(), 1);
+    let trash = store.trash_list().unwrap();
+    assert_eq!(trash.len(), 1);
+    assert_eq!(trash[0].count, 2);
+    let child_key = trash[0].key.clone();
+
+    // Remove parent so child becomes orphaned when restored
+    store.delete_note(&parent.id).unwrap();
+    let restored = store.trash_restore(&child_key).unwrap();
+    assert_eq!(restored.id, child.id);
+    assert_eq!(restored.parent_id, None);
+    assert_eq!(store.read_note_styles(&child.id).unwrap(), Some(styles));
+    let restored_grand = store.read_note(&grandchild.id).unwrap();
+    assert_eq!(restored_grand.parent_id.as_deref(), Some(child.id.as_str()));
+}
+
+#[test]
+fn backup_excludes_internal_dirs_and_rejects_nested_targets() {
+    let root = test_root("backup-library");
+    let store = NoteStore::new(root.join("store"));
+    let note = store
+        .create_note(SaveNoteRequest {
+            title: "重要笔记".into(),
+            content: "第一版".into(),
+            parent_id: None,
+        })
+        .unwrap();
+    store
+        .update_note(
+            &note.id,
+            SaveNoteRequest {
+                title: "重要笔记".into(),
+                content: "第二版".into(),
+                parent_id: None,
+            },
+        )
+        .unwrap();
+    let doomed = store
+        .create_note(SaveNoteRequest {
+            title: "已删笔记".into(),
+            content: "不要在备份笔记目录出现".into(),
+            parent_id: None,
+        })
+        .unwrap();
+    store.delete_note(&doomed.id).unwrap();
+
+    let notes_dir = PathBuf::from(store.load_config().unwrap().notes_dir);
+    assert_eq!(
+        store
+            .backup_library(notes_dir.join("nested"))
+            .unwrap_err()
+            .code,
+        "invalidBackupTarget"
+    );
+    assert_eq!(
+        store
+            .backup_library(store.base_dir().join("nested"))
+            .unwrap_err()
+            .code,
+        "invalidBackupTarget"
+    );
+
+    let dest = store.backup_library(root.join("backups")).unwrap();
+    assert!(dest.join("metadata.json").is_file());
+    assert!(dest.join("config.json").is_file());
+    assert!(dest.join("恢复说明.txt").is_file());
+    assert!(dest.join("notes").join(&note.file_name).is_file());
+    assert!(!dest.join("notes").join(".floral-history").exists());
+    assert!(!dest.join("notes").join(".floral-trash").exists());
+}
+
+#[test]
+fn rebuild_metadata_ignores_trash_and_history_directories() {
+    let store = NoteStore::new(test_root("rebuild-ignores-internal"));
+    let kept = store
+        .create_note(SaveNoteRequest {
+            title: "保留".into(),
+            content: "v1".into(),
+            parent_id: None,
+        })
+        .unwrap();
+    store
+        .update_note(
+            &kept.id,
+            SaveNoteRequest {
+                title: "保留".into(),
+                content: "v2".into(),
+                parent_id: None,
+            },
+        )
+        .unwrap();
+    let deleted = store
+        .create_note(SaveNoteRequest {
+            title: "已删除".into(),
+            content: "trash".into(),
+            parent_id: None,
+        })
+        .unwrap();
+    store.delete_note(&deleted.id).unwrap();
+
+    fs::remove_file(store.metadata_path()).unwrap();
+    let listed = store.list_notes().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, kept.id);
+}
+

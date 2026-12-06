@@ -176,7 +176,7 @@ impl CanvasFile {
         Ok(())
     }
 
-    fn summary(&self) -> String {
+    pub(super) fn summary(&self) -> String {
         let mut ordered: Vec<_> = self
             .content
             .boxes
@@ -197,7 +197,7 @@ impl CanvasFile {
             .join("\n")
     }
 
-    fn read_for(path: &Path, id: &str) -> Result<Self, AppError> {
+    pub(super) fn read_for(path: &Path, id: &str) -> Result<Self, AppError> {
         let file = Self::read(path)?;
         if file.id != id {
             return Err(AppError::new("invalidCanvas", "文档与笔记索引标识不一致"));
@@ -259,7 +259,7 @@ impl ItemContent {
         }
     }
 
-    fn summary(&self) -> String {
+    pub(super) fn summary(&self) -> String {
         match self {
             Self::Image { name, .. }
             | Self::Printout { name, .. }
@@ -382,6 +382,12 @@ impl NoteStore {
         item.updated_at = now;
         item.word_count = count_words(&content);
         item.preview = preview(&content);
+        if id.is_some() {
+            let old_path = dir.join(&item.file_name);
+            if let Err(error) = self.snapshot_previous(&item.id, NoteKind::Canvas, &old_path, false) {
+                eprintln!("snapshot_previous canvas error: {error}");
+            }
+        }
         write_json_atomic(&dir.join(&item.file_name), &file)?;
         if let Some(old) = index.notes.iter_mut().find(|m| m.id == item.id) {
             *old = item.clone();

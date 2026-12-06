@@ -1,6 +1,7 @@
 mod canvas;
 mod config;
 mod files;
+mod history;
 #[cfg(windows)]
 pub(crate) mod lan;
 pub use canvas::{CanvasFile, CanvasRequest};
@@ -12,6 +13,7 @@ use files::{
     count_words, id_from_file_name, imported_markdown_title, infer_title, is_markdown_path,
     preview, safe_file_stem, write_bytes_atomic, write_json_atomic,
 };
+pub use history::{HistoryEntry, TrashEntry};
 use base64::Engine;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -468,6 +470,11 @@ impl NoteStore {
             if let Some(path) = &group_path {
                 fs::write(path, "")?;
             }
+            if let Some(old) = &old_path {
+                if let Err(error) = self.snapshot_previous(&note.id, NoteKind::Markdown, old, false) {
+                    eprintln!("snapshot_previous markdown error: {error}");
+                }
+            }
             write_bytes_atomic(&note_path, request.content.as_bytes())?;
             self.save_metadata(&metadata_file)
         })();
@@ -576,36 +583,7 @@ impl NoteStore {
     pub fn delete_note(&self, id: &str) -> Result<(), AppError> {
         let _guard = lock_note_writes()?;
         self.ensure_storage()?;
-        let mut metadata_file = self.load_metadata()?;
-        let index = metadata_file
-            .notes
-            .iter()
-            .position(|note| note.id == id)
-            .ok_or_else(|| AppError::not_found(format!("Note {id} was not found")))?;
-
-        let metadata = metadata_file.notes.remove(index);
-        let mut deleted_ids = vec![metadata.id.clone()];
-        deleted_ids.extend(Self::collect_descendant_ids(
-            &metadata_file.notes,
-            &metadata.id,
-        ));
-
-        // Delete all .md files for the deleted notes and their descendants
-        for deleted_id in &deleted_ids[1..] {
-            if let Some(pos) = metadata_file.notes.iter().position(|n| n.id == *deleted_id) {
-                let child_meta = metadata_file.notes.remove(pos);
-                let path = self.note_path(&child_meta.file_name);
-                if path.exists() {
-                    fs::remove_file(path)?;
-                }
-            }
-        }
-
-        let path = self.note_path(&metadata.file_name);
-        if path.exists() {
-            fs::remove_file(path)?;
-        }
-        self.save_metadata(&metadata_file)
+        self.trash_note_locked(id)
     }
 
     pub fn move_note(

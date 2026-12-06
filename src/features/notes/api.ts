@@ -80,3 +80,44 @@ export function getNoteStyles(id: string): Promise<EditorDocument | null> {
 export function saveNoteStyles(id: string, document: EditorDocument): Promise<void> {
   return invoke("notes_save_styles", { id, document });
 }
+
+export interface HistoryEntry {
+  stamp: string;
+  size: number;
+  preview: string;
+}
+
+export interface TrashEntry {
+  key: string;
+  deletedAt: string;
+  title: string;
+  count: number;
+}
+
+export function listNoteHistory(id: string): Promise<HistoryEntry[]> {
+  return invoke("notes_history_list", { id });
+}
+
+export function readNoteHistory(id: string, stamp: string): Promise<string> {
+  return invoke("notes_history_read", { id, stamp });
+}
+
+export function restoreNoteHistory(id: string, stamp: string): Promise<Note> {
+  return invoke("notes_history_restore", { id, stamp });
+}
+
+export function listTrash(): Promise<TrashEntry[]> {
+  return invoke("notes_trash_list");
+}
+
+export function restoreTrash(key: string): Promise<Note> {
+  return invoke("notes_trash_restore", { key });
+}
+
+export function purgeTrash(key?: string): Promise<void> {
+  return invoke("notes_trash_purge", { key: key ?? null });
+}
+
+export function backupLibrary(target: string): Promise<string> {
+  return invoke("notes_backup_library", { target });
+}

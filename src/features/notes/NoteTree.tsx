@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { NoteDropPosition, NoteMetadata, NoteTreeNode } from "./types";
-import { getDisplayTitle } from "./noteUtils";
+import { getDisplayTitle, isConflictCopy } from "./noteUtils";
 
 const DRAG_THRESHOLD = 3;
 const LEVEL_INDENT = 16;
@@ -300,6 +300,15 @@ export function NoteTree({
               >
                 {title.replace(/^#{1,6}\s*/, "")}
               </button>
+              {isConflictCopy(note.title) && (
+                <span
+                  title="手机同步时两端都改过，这是保留的手机版本。合并后可删除此副本。"
+                  aria-label="手机同步时两端都改过，这是保留的手机版本。合并后可删除此副本。"
+                  className="shrink-0 rounded bg-bamboo-mist px-1 py-0.5 text-[10px] leading-none text-bamboo"
+                >
+                  冲突
+                </span>
+              )}
 
               <button
                 type="button"

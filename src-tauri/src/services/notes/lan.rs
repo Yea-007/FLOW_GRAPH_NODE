@@ -53,6 +53,10 @@ pub(crate) struct Pairing {
 }
 
 impl SyncPage {
+    pub(crate) fn title(&self) -> &str {
+        &self.title
+    }
+
     fn from_note(note: Note, id: String) -> Self {
         let document = match note.canvas {
             Some(file) => Document::Canvas {

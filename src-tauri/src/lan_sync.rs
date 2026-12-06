@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     ptr::null_mut,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
@@ -28,13 +28,23 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 const MAGIC: &[u8; 8] = b"FLORALL1";
 const PORT: u16 = 47836;
 const MAX_FRAME: usize = 32 * 1024 * 1024;
+const MAX_CONNECTIONS: usize = 4;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(crate) struct LanSync(Mutex<Option<Session>>);
 
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SyncActivity {
+    last_sync_at: Option<String>,
+    received: u32,
+    conflict_copies: u32,
+}
+
 struct Session {
     info: ConnectionInfo,
+    activity: Arc<Mutex<SyncActivity>>,
     stop: Arc<AtomicBool>,
     worker: JoinHandle<()>,
 }
@@ -43,6 +53,8 @@ struct Session {
 pub(crate) struct ConnectionInfo {
     address: String,
     code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity: Option<SyncActivity>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +84,7 @@ struct Server {
     store: NoteStore,
     directory: PathBuf,
     pairing: Pairing,
+    activity: Arc<Mutex<SyncActivity>>,
 }
 
 fn private(ip: Ipv4Addr) -> bool {
@@ -118,7 +131,11 @@ pub(crate) fn lan_sync_addresses() -> Result<Vec<Ipv4Addr>, String> {
 #[tauri::command]
 pub(crate) fn lan_sync_status(state: State<'_, LanSync>) -> Result<Option<ConnectionInfo>, String> {
     let session = state.0.lock().map_err(|_| "无法读取同步状态")?;
-    Ok(session.as_ref().map(|session| session.info.clone()))
+    Ok(session.as_ref().map(|session| {
+        let mut info = session.info.clone();
+        info.activity = session.activity.lock().ok().map(|a| a.clone());
+        info
+    }))
 }
 
 #[tauri::command]
@@ -147,24 +164,28 @@ pub(crate) fn lan_sync_start(
         .sync_pairing(fresh_key, reset)
         .map_err(|error| error.message)?;
     let address = format!("{ip}:{PORT}");
+    let activity = Arc::new(Mutex::new(SyncActivity::default()));
     let info = ConnectionInfo {
         code: format!("FLORAL1:{address}:{}", URL_SAFE_NO_PAD.encode(pairing.key)),
         address,
+        activity: Some(SyncActivity::default()),
     };
     let stop = Arc::new(AtomicBool::new(false));
     let server_stop = Arc::clone(&stop);
-    let server = Server {
+    let server = Arc::new(Server {
         app,
         store,
         directory,
         pairing,
-    };
+        activity: Arc::clone(&activity),
+    });
     let worker = thread::Builder::new()
         .name("floral-lan-sync".into())
-        .spawn(move || server.listen(listener, &server_stop))
+        .spawn(move || server.listen(listener, server_stop))
         .map_err(|error| error.to_string())?;
     *running = Some(Session {
         info: info.clone(),
+        activity,
         stop,
         worker,
     });
@@ -189,12 +210,34 @@ pub(crate) fn stop(app: &AppHandle) -> Result<(), String> {
 }
 
 impl Server {
-    fn listen(&self, listener: TcpListener, stop: &AtomicBool) {
+    fn listen(self: Arc<Self>, listener: TcpListener, stop: Arc<AtomicBool>) {
+        let active = Arc::new(AtomicUsize::new(0));
         while !stop.load(Ordering::Acquire) {
             match listener.accept() {
                 Ok((stream, peer)) => {
-                    if matches!(peer.ip(), IpAddr::V4(ip) if private(ip)) {
-                        let _ = self.connection(stream, stop);
+                    if matches!(peer.ip(), IpAddr::V4(ip) if private(ip))
+                        && active.load(Ordering::Acquire) < MAX_CONNECTIONS
+                    {
+                        active.fetch_add(1, Ordering::AcqRel);
+                        let count = Arc::clone(&active);
+                        let server = Arc::clone(&self);
+                        let conn_stop = Arc::clone(&stop);
+                        if thread::Builder::new()
+                            .name("floral-lan-conn".into())
+                            .spawn(move || {
+                                struct Guard(Arc<AtomicUsize>);
+                                impl Drop for Guard {
+                                    fn drop(&mut self) {
+                                        self.0.fetch_sub(1, Ordering::AcqRel);
+                                    }
+                                }
+                                let _guard = Guard(count);
+                                let _ = server.connection(stream, &conn_stop);
+                            })
+                            .is_err()
+                        {
+                            active.fetch_sub(1, Ordering::AcqRel);
+                        }
                     }
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -202,6 +245,10 @@ impl Server {
                 }
                 Err(_) => break,
             }
+        }
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while active.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -269,7 +316,7 @@ impl Server {
                 message: "电脑的同步笔记库已变化，请重新连接".into(),
             });
         }
-        Ok(match request {
+        let result = match request {
             Request::Inventory { markdown_images } => {
                 json!({ "library": self.pairing.library, "hasHierarchy": true, "hasMarkdownImages": markdown_images,
                     "notes": self.store.sync_inventory(markdown_images)? })
@@ -277,13 +324,24 @@ impl Server {
             Request::Get { id, .. } => serde_json::to_value(self.store.sync_get(&id)?)?,
             Request::Images { id, .. } => serde_json::to_value(self.store.sync_images(&id)?)?,
             Request::Put { page, expected, .. } => {
+                let is_conflict = page.title().trim().ends_with("（手机冲突副本）");
                 let result = self.store.sync_put(*page, expected)?;
                 if let Some(id) = &result.changed_id {
                     let _ = self.app.emit("notes-changed", id);
+                    if let Ok(mut activity) = self.activity.lock() {
+                        activity.received = activity.received.saturating_add(1);
+                        if is_conflict {
+                            activity.conflict_copies = activity.conflict_copies.saturating_add(1);
+                        }
+                    }
                 }
                 serde_json::to_value(result)?
             }
-        })
+        };
+        if let Ok(mut activity) = self.activity.lock() {
+            activity.last_sync_at = Some(chrono::Utc::now().to_rfc3339());
+        }
+        Ok(result)
     }
 }
 

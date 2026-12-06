@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { AppConfig, ThemeOption, TileColorMode, ViewMode } from "../features/settings/types";
 import { supportedShortcuts } from "../features/settings/api";
 import {
@@ -6,6 +7,15 @@ import {
   normalizeTileColor,
 } from "../features/settings/tileColor";
 import { applyPalette, applyTheme, watchSystemTheme } from "../features/settings/theme";
+import {
+  backupLibrary,
+  getErrorMessage,
+  listTrash,
+  purgeTrash,
+  restoreTrash,
+  type TrashEntry,
+} from "../features/notes/api";
+import { formatShortDate, formatTime } from "../features/notes/noteUtils";
 import { SlidingButtonGroup } from "./SlidingButtonGroup";
 import { LanSyncSettings } from "./LanSyncSettings";
 
@@ -41,6 +51,74 @@ export function SettingsPanel({
   onClose,
   lanVisible,
 }: SettingsPanelProps) {
+  const [trash, setTrash] = useState<TrashEntry[]>([]);
+  const [safetyBusy, setSafetyBusy] = useState(false);
+  const [safetyStatus, setSafetyStatus] = useState("");
+
+  useEffect(() => {
+    if (!lanVisible) return;
+    let active = true;
+    listTrash()
+      .then((entries) => {
+        if (active) setTrash(entries);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [lanVisible, config.notesDir]);
+
+  async function refreshTrash() {
+    setTrash(await listTrash());
+  }
+
+  async function handleRestoreTrash(key: string) {
+    setSafetyBusy(true);
+    setSafetyStatus("");
+    try {
+      const note = await restoreTrash(key);
+      await refreshTrash();
+      setSafetyStatus(`已恢复「${note.title || "无标题笔记"}」`);
+    } catch (error) {
+      setSafetyStatus(getErrorMessage(error));
+    } finally {
+      setSafetyBusy(false);
+    }
+  }
+
+  async function handlePurgeTrash(key?: string) {
+    setSafetyBusy(true);
+    setSafetyStatus("");
+    try {
+      await purgeTrash(key);
+      await refreshTrash();
+      setSafetyStatus(key ? "已永久删除" : "已清空最近删除");
+    } catch (error) {
+      setSafetyStatus(getErrorMessage(error));
+    } finally {
+      setSafetyBusy(false);
+    }
+  }
+
+  async function handleBackupLibrary() {
+    setSafetyBusy(true);
+    setSafetyStatus("");
+    try {
+      const target = await openDialog({
+        multiple: false,
+        directory: true,
+        title: "选择备份存放目录",
+      });
+      if (typeof target !== "string") return;
+      const dest = await backupLibrary(target);
+      setSafetyStatus(`备份已保存至：${dest}`);
+    } catch (error) {
+      setSafetyStatus(getErrorMessage(error));
+    } finally {
+      setSafetyBusy(false);
+    }
+  }
+
   const setConfigValue = <Key extends keyof AppConfig>(
     key: Key,
     value: AppConfig[Key],
@@ -255,6 +333,74 @@ export function SettingsPanel({
             value={config.defaultViewMode}
             onChange={(v) => setConfigValue("defaultViewMode", v)}
           />
+        </section>
+
+        <section className="space-y-2 border-t border-paper-deep/40 pt-4 text-xs" aria-label="数据安全">
+          <h3 className="font-medium text-ink-soft">数据安全</h3>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-ink-faint">最近删除（保留 30 天）</span>
+            {trash.length > 0 && (
+              <button
+                type="button"
+                disabled={safetyBusy}
+                onClick={() => void handlePurgeTrash()}
+                className="text-[11px] text-red-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
+              >
+                清空
+              </button>
+            )}
+          </div>
+          {trash.length === 0 ? (
+            <p className="text-[11px] text-ink-ghost">最近删除为空</p>
+          ) : (
+            <ul className="space-y-1.5 max-h-40 overflow-y-auto">
+              {trash.map((entry) => (
+                <li
+                  key={entry.key}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-paper-warm/50 border border-paper-deep/30 px-2.5 py-1.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-ink-soft">{entry.title}</div>
+                    <div className="text-[10px] text-ink-ghost">
+                      {formatShortDate(entry.deletedAt)} {formatTime(entry.deletedAt)}
+                      {entry.count > 1 ? ` · 含 ${entry.count} 篇` : ""}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safetyBusy}
+                      onClick={() => void handleRestoreTrash(entry.key)}
+                      className="rounded bg-bamboo-mist px-2 py-0.5 text-[11px] text-bamboo cursor-pointer disabled:opacity-40"
+                    >
+                      恢复
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safetyBusy}
+                      onClick={() => void handlePurgeTrash(entry.key)}
+                      className="rounded px-1.5 py-0.5 text-[11px] text-red-400 hover:bg-danger-bg cursor-pointer disabled:opacity-40"
+                    >
+                      永久删除
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            type="button"
+            disabled={safetyBusy}
+            onClick={() => void handleBackupLibrary()}
+            className="w-full h-8 rounded-lg border border-paper-deep/45 text-[11px] text-ink-soft hover:text-bamboo hover:bg-bamboo-mist/50 transition-colors cursor-pointer disabled:opacity-40"
+          >
+            备份整个笔记库…
+          </button>
+          {safetyStatus && (
+            <p role="status" className="break-all text-[11px] text-ink-faint">
+              {safetyStatus}
+            </p>
+          )}
         </section>
       </div>
 

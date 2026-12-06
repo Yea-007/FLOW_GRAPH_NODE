@@ -50,6 +50,7 @@ import {
 } from "../features/notes/noteContextMenu";
 import { useNoteContextMenu } from "../features/notes/useNoteContextMenu";
 import { NoteIconPicker, type NoteIconAnchor } from "../features/notes/NoteIconPicker";
+import { HistoryDialog } from "../features/notes/HistoryDialog";
 import { BookmarkIcon, BookmarkMenu } from "../features/notes/BookmarkMenu";
 import { rebaseBookmarks, sourceLines } from "../features/notes/bookmarks";
 import type { NoteBookmark } from "../features/notes/bookmarks";
@@ -291,6 +292,7 @@ export function MainWindow({
     initialConfig?.notesDir ?? null,
   );
   const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const lines = useMemo(() => sourceLines(content), [content]);
@@ -1105,13 +1107,14 @@ export function MainWindow({
                   <summary>更多</summary>
                   <div>
                     <button disabled={!selectedId} onClick={() => void handlePinEntry()}>钉为磁贴</button>
+                    <button disabled={!selectedId} onClick={(e) => { e.currentTarget.closest("details")!.open = false; setHistoryOpen(true); }}>历史版本</button>
                     <button disabled={!selectedNote} onClick={() => selectedNote && void handleExportNote(selectedNote)}>导出{boxes ? "自由笔记" : " Markdown"}</button>
                     <button onClick={() => void handleOpenSettings()}>外观与设置</button>
                     <button disabled={!selectedId} onClick={() => setDeleteConfirm(true)}>删除笔记</button>
                   </div>
                 </details>
                 {deleteConfirm && <div className="flex items-center gap-2 text-xs">
-                  <span>确认删除？</span>
+                  <span>删除后可在 设置 → 最近删除 中恢复（保留 30 天）</span>
                   <button onClick={() => void handleDeleteNote()}>删除</button>
                   <button onClick={() => setDeleteConfirm(false)}>取消</button>
                 </div>}
@@ -1409,6 +1412,18 @@ export function MainWindow({
           icon={iconPickerTarget.icon}
           onClose={() => setIconPicker((current) => current === iconPicker ? null : current)}
           onSave={(icon) => handleSaveNoteIcon(iconPicker.noteId, icon)}
+        />
+      )}
+      {historyOpen && selectedId && (
+        <HistoryDialog
+          noteId={selectedId}
+          noteTitle={title || selectedNote?.preview || "无标题笔记"}
+          canLeaveNote={canLeaveNote}
+          onRestored={(restored) => {
+            replaceNoteMetadata(restored);
+            applyNote(restored);
+          }}
+          onClose={() => setHistoryOpen(false)}
         />
       )}
     </div>

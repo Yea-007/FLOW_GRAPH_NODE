@@ -83,6 +83,10 @@ export function filterNotes(notes: NoteMetadata[], query: string): NoteMetadata[
   });
 }
 
+export function isConflictCopy(title: string): boolean {
+  return title.trim().endsWith("（手机冲突副本）");
+}
+
 export function formatShortDate(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "--";
