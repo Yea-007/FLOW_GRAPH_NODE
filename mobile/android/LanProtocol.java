@@ -4,6 +4,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
@@ -76,6 +77,17 @@ final class LanProtocol {
         byte[] key = Base64.getUrlDecoder().decode(parts[3]);
         if (key.length != 32) throw new IOException("配对码长度不正确");
         return new LanProtocol(address.getHost(), address.getPort(), key);
+    }
+
+    static String sha256(byte[] value) throws GeneralSecurityException {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(value);
+        char[] out = new char[digest.length * 2];
+        String hex = "0123456789abcdef";
+        for (int i = 0; i < digest.length; i++) {
+            out[i * 2] = hex.charAt((digest[i] & 255) >>> 4);
+            out[i * 2 + 1] = hex.charAt(digest[i] & 15);
+        }
+        return new String(out);
     }
 
     static final class Failure extends IOException {

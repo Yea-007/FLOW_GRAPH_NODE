@@ -1,6 +1,6 @@
 [package]
 name = "floral-notepaper"
-version = "2.1.1"
+version = "2.1.2"
 description = "A lightweight Windows desktop note app"
 authors = ["Achilng"]
 edition = "2021"
@@ -31,4 +31,6 @@ base64 = "0.22"
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
+percent-encoding = "2"
+pulldown-cmark = { version = "0.13", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_NetworkManagement_IpHelper", "Win32_Security_Cryptography"] }

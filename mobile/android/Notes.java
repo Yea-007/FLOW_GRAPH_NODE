@@ -11,10 +11,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 
 final class Notes extends SQLiteOpenHelper {
-    Notes(Context context) { super(context, "notes.db", null, 3); }
+    Notes(Context context) { super(context, "notes.db", null, 4); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE notes(id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, preview TEXT NOT NULL, updated INTEGER NOT NULL, document TEXT NOT NULL, parent_id TEXT, sort_order INTEGER)");
         createSyncTable(db);
+        MarkdownImages.createSchema(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         if (oldVersion < 2) createSyncTable(db);
@@ -22,6 +23,7 @@ final class Notes extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE notes ADD COLUMN parent_id TEXT");
             db.execSQL("ALTER TABLE notes ADD COLUMN sort_order INTEGER");
         }
+        if (oldVersion < 4) MarkdownImages.createSchema(db);
     }
     private static void createSyncTable(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE sync_base(library TEXT NOT NULL, id TEXT NOT NULL, local_hash TEXT NOT NULL, remote_hash TEXT NOT NULL, PRIMARY KEY(library,id))");
@@ -81,6 +83,9 @@ final class Notes extends SQLiteOpenHelper {
         }
     }
     String read(String id) { return DatabaseUtils.stringForQuery(getReadableDatabase(),"SELECT document FROM notes WHERE id=?",new String[]{id}); }
+    boolean hasNote(String id) {
+        return DatabaseUtils.longForQuery(getReadableDatabase(), "SELECT EXISTS(SELECT 1 FROM notes WHERE id=?)", new String[]{id}) != 0;
+    }
     void save(String raw) throws JSONException {
         JSONObject doc = new JSONObject(raw);
         String id = doc.getString("id"), kind = doc.getString("kind");
@@ -108,6 +113,16 @@ final class Notes extends SQLiteOpenHelper {
             db.endTransaction();
         }
     }
-    void remove(String id) { getWritableDatabase().delete("notes","id=?",new String[]{id}); }
+    void remove(String id) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete("notes", "id=?", new String[]{id});
+            MarkdownImages.clear(db, id);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
 }
 

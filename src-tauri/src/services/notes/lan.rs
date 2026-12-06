@@ -1,5 +1,7 @@
 use super::{canvas::CanvasContent, *};
 use sha2::{Digest, Sha256};
+mod markdown_images;
+use markdown_images::ImageBundle;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -27,6 +29,8 @@ pub(crate) struct PageVersion {
     id: String,
     revision: String,
     parent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_revision: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -104,9 +108,10 @@ impl NoteStore {
         Ok(pairing)
     }
 
-    pub(crate) fn sync_inventory(&self) -> Result<Vec<PageVersion>, AppError> {
+    pub(crate) fn sync_inventory(&self, include_images: bool) -> Result<Vec<PageVersion>, AppError> {
         let _guard = lock_note_writes()?;
         let dir = self.notes_dir()?;
+        let image_root = include_images.then(|| dir.canonicalize()).transpose()?;
         let mut index = self.load_metadata()?;
         self.reconcile_canvas_index(&mut index)?;
         index.notes.sort_by(|left, right| {
@@ -118,10 +123,15 @@ impl NoteStore {
                 continue;
             };
             if let Some((page, note)) = Self::sync_read_item(&dir, item, id)? {
+                let image_revision = match (&note.kind, &image_root) {
+                    (NoteKind::Markdown, Some(root)) => markdown_images::collect(root, &note.content).revision,
+                    _ => None,
+                };
                 versions.push(PageVersion {
                     revision: page.revision()?,
                     id: page.id,
                     parent_id: note.parent_id.as_deref().and_then(sync_id),
+                    image_revision,
                 });
             }
         }
@@ -172,6 +182,13 @@ impl NoteStore {
                 })
             })
             .transpose()
+    }
+
+    pub(crate) fn sync_images(&self, id: &str) -> Result<Option<ImageBundle>, AppError> {
+        let _guard = lock_note_writes()?;
+        let root = self.sync_directory()?;
+        Ok(self.sync_find(id)?.and_then(|(_, note)| (note.kind == NoteKind::Markdown)
+            .then(|| markdown_images::collect(&root, &note.content))))
     }
 
     pub(crate) fn sync_put(
@@ -281,7 +298,7 @@ mod tests {
         let retry = store.sync_put(markdown(&id, "手机正文"), None).unwrap();
         assert_eq!(retry.revision, first.revision);
         assert!(retry.changed_id.is_none());
-        assert_eq!(store.sync_inventory().unwrap()[0].id, id);
+        assert_eq!(store.sync_inventory(false).unwrap()[0].id, id);
         assert_eq!(
             store
                 .sync_put(markdown(&id, "草稿"), None)
@@ -315,7 +332,7 @@ mod tests {
         let group_key = sync_id(&group.id).unwrap();
         let first_key = sync_id(&first.id).unwrap();
         let second_key = sync_id(&second.id).unwrap();
-        let original = store.sync_inventory().unwrap();
+        let original = store.sync_inventory(false).unwrap();
         let found = original.iter().find(|entry| entry.id == first_key).unwrap();
         assert_eq!(found.parent_id.as_deref(), Some(group_key.as_str()));
 
@@ -323,13 +340,13 @@ mod tests {
             NoteReorderEntry { id: first.id.clone(), sort_order: 2 },
             NoteReorderEntry { id: second.id.clone(), sort_order: 1 },
         ]).unwrap();
-        let reordered = store.sync_inventory().unwrap();
+        let reordered = store.sync_inventory(false).unwrap();
         let siblings = reordered.iter().filter(|entry| entry.parent_id.as_deref() == Some(group_key.as_str()))
             .map(|entry| entry.id.as_str()).collect::<Vec<_>>();
         assert_eq!(siblings, [second_key.as_str(), first_key.as_str()]);
 
         store.move_note(&first.id, &root.id, NoteDropPosition::Inside).unwrap();
-        let moved = store.sync_inventory().unwrap();
+        let moved = store.sync_inventory(false).unwrap();
         let entry = moved.iter().find(|entry| entry.id == first_key).unwrap();
         assert_eq!(entry.parent_id, sync_id(&root.id));
         assert_eq!(entry.revision, found.revision);

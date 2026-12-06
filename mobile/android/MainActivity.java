@@ -11,12 +11,15 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 import java.io.*;
 import java.util.Collections;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private WebView web;
     private Notes notes;
+    private MarkdownImages markdownImages;
     private Updates updates;
     private LanSync lanSync;
     private ValueCallback<Uri[]> fileChooser;
@@ -26,12 +29,14 @@ public final class MainActivity extends Activity {
     private final ExecutorService fileWorker = Executors.newSingleThreadExecutor();
     private String attachmentToSave;
     private static final String HOST = "appassets.androidplatform.net";
+    private static final Pattern MARKDOWN_IMAGE_URL = Pattern.compile("/note-images/([a-f0-9]{32})/([a-f0-9]{64})");
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         notes = new Notes(this);
+        markdownImages = new MarkdownImages(notes);
         updates = new Updates(this);
-        lanSync = new LanSync(this, notes, () -> web.evaluateJavascript("window.floralRefreshLibrary?.()", null));
+        lanSync = new LanSync(this, notes, markdownImages, () -> web.evaluateJavascript("window.floralRefreshLibrary?.()", null));
         web = new WebView(this);
         FrameLayout frame = new FrameLayout(this);
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
@@ -73,6 +78,13 @@ public final class MainActivity extends Activity {
                 Uri u = req.getUrl();
                 String path = u.getPath();
                 if ("https".equals(u.getScheme()) && HOST.equals(u.getHost()) && path!=null && path.matches("/[a-zA-Z0-9._/-]+") && !path.contains("..")) {
+                    Matcher image = MARKDOWN_IMAGE_URL.matcher(path);
+                    if (image.matches() && "GET".equals(req.getMethod())) {
+                        try {
+                            WebResourceResponse response = markdownImages.serve(image.group(1), image.group(2));
+                            if (response != null) return response;
+                        } catch (RuntimeException ignored) { }
+                    }
                     try {
                         String mime = path.endsWith(".html") ? "text/html"
                             : path.endsWith(".js") || path.endsWith(".mjs") ? "application/javascript"
@@ -94,6 +106,7 @@ public final class MainActivity extends Activity {
     private final class Bridge {
         @JavascriptInterface public String list() {try{return notes.list();}catch(Exception e){return "null!";}}
         @JavascriptInterface public String read(String id) {try{return notes.read(id);}catch(Exception e){return "";}}
+        @JavascriptInterface public String imageReferences(String id) {try{return markdownImages.references(id);}catch(Exception e){return "{}";}}
         @JavascriptInterface public String save(String data) {try{notes.save(data);return "";}catch(Exception e){return "保存失败";}}
         @JavascriptInterface public String remove(String id) {try{notes.remove(id);return "";}catch(Exception e){return "删除失败";}}
         @JavascriptInterface public String version() {return updates.name();}

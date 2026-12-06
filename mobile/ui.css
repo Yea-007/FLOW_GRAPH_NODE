@@ -37,3 +37,5 @@
 .edit-toggle { padding: 0 10px; border-radius: 7px; background: var(--color-bamboo-mist); color: var(--color-bamboo); }
 .delete-note { color: var(--color-ink-faint); }
 .reading-title { flex: none; margin: 0; max-height: 25vh; overflow: auto; overflow-wrap: anywhere; }
+.reading img { display: block; height: auto; margin-block: .5em; }
+.missing-image { display: inline-flex; flex-direction: column; max-width: 100%; padding: 6px 10px; border: 1px solid var(--color-paper-deep); border-radius: 6px; }

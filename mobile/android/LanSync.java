@@ -16,7 +16,6 @@ import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -27,15 +26,17 @@ import java.util.concurrent.Executors;
 final class LanSync {
     private final Activity activity;
     private final Notes notes;
+    private final MarkdownImages markdownImages;
     private final Runnable refresh;
     private final SharedPreferences prefs;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private boolean running;
     private volatile boolean closed;
 
-    LanSync(Activity activity, Notes notes, Runnable refresh) {
+    LanSync(Activity activity, Notes notes, MarkdownImages markdownImages, Runnable refresh) {
         this.activity = activity;
         this.notes = notes;
+        this.markdownImages = markdownImages;
         this.refresh = refresh;
         prefs = activity.getSharedPreferences("lan-sync", Context.MODE_PRIVATE);
     }
@@ -90,12 +91,12 @@ final class LanSync {
             Counts counts = new Counts();
             String problem = null;
             try {
-                JSONObject inventory = (JSONObject) exchange(client, new JSONObject().put("op", "inventory"));
+                JSONObject inventory = (JSONObject) exchange(client, new JSONObject().put("op", "inventory").put("markdownImages", true));
                 String library = inventory.getString("library");
                 if (!library.matches("[a-f0-9]{32}")) throw new IOException("电脑笔记库标识无效");
                 prefs.edit().putString("pairing", code).apply();
                 JSONArray entries = inventory.getJSONArray("notes");
-                sync(client, library, entries, counts);
+                sync(client, library, entries, inventory.optBoolean("hasMarkdownImages"), counts);
                 checkRunning();
                 if (inventory.optBoolean("hasHierarchy")) notes.applyHierarchy(entries);
             } catch (ConnectException | SocketTimeoutException error) {
@@ -121,14 +122,16 @@ final class LanSync {
         new AlertDialog.Builder(activity).setTitle(title).setMessage(text).setPositiveButton("知道了", null).show();
     }
 
-    private void sync(LanProtocol client, String library, JSONArray inventory, Counts counts) throws Exception {
+    private void sync(LanProtocol client, String library, JSONArray inventory, boolean hasImages, Counts counts) throws Exception {
         Map<String, String> remote = new LinkedHashMap<>();
+        Map<String, String> imageRevisions = new LinkedHashMap<>();
         for (int i = 0; i < inventory.length(); i++) {
             JSONObject item = inventory.getJSONObject(i);
             String id = item.getString("id"), revision = item.getString("revision");
             if (!id.matches("[a-f0-9]{32}") || !revision.matches("[a-f0-9]{64}") || remote.put(id, revision) != null) {
                 throw new IOException("电脑笔记列表无效");
             }
+            if (hasImages) imageRevisions.put(id, item.optString("imageRevision", ""));
         }
         Set<String> local = new LinkedHashSet<>();
         JSONArray entries = new JSONArray(notes.list());
@@ -140,11 +143,28 @@ final class LanSync {
             String raw = local.contains(id) ? notes.read(id) : null;
             try {
                 syncNote(client, library, id, raw, remote.get(id), counts);
+                String imageRevision = imageRevisions.get(id);
+                if (imageRevision != null && notes.hasNote(id)) {
+                    counts.images += syncImages(client, library, id, imageRevision);
+                }
             } catch (LanProtocol.Failure error) {
                 if (!"tooLarge".equals(error.code) && !"invalidCanvas".equals(error.code)) throw error;
                 counts.skipped++;
             }
         }
+    }
+
+    private int syncImages(LanProtocol client, String library, String id, String expected) throws Exception {
+        String previous = markdownImages.revision(id);
+        if (expected.equals(previous)) return 0;
+        if (expected.isEmpty()) {
+            markdownImages.clear(id);
+            return 0;
+        }
+        if (!expected.matches("[a-f0-9]{64}")) throw new IOException("电脑图片索引无效");
+        Object response = exchange(client, new JSONObject().put("op", "images").put("library", library).put("id", id));
+        checkRunning();
+        return response == JSONObject.NULL ? 0 : markdownImages.replace(id, (JSONObject) response);
     }
 
     private void syncNote(LanProtocol client, String library, String id, String raw, String remote, Counts counts) throws Exception {
@@ -244,24 +264,19 @@ final class LanSync {
     }
 
     private static String hash(String value) throws GeneralSecurityException {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-        char[] out = new char[digest.length * 2];
-        String hex = "0123456789abcdef";
-        for (int i = 0; i < digest.length; i++) {
-            out[i * 2] = hex.charAt((digest[i] & 255) >>> 4);
-            out[i * 2 + 1] = hex.charAt(digest[i] & 15);
-        }
-        return new String(out);
+        return LanProtocol.sha256(value.getBytes(StandardCharsets.UTF_8));
     }
 
     private static final class Counts {
         int sent;
         int received;
         int conflicts;
+        int images;
         int skipped;
 
         String summary() {
             String text = "上传 " + sent + " 篇，下载 " + received + " 篇，保留冲突副本 " + conflicts + " 篇。";
+            if (images > 0) text += "\n同步图片 " + images + " 张。";
             return skipped == 0 ? text : text + "\n因容量或画布格式限制跳过 " + skipped + " 篇。";
         }
     }

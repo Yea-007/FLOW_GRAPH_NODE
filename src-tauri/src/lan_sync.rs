@@ -48,8 +48,15 @@ pub(crate) struct ConnectionInfo {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Request {
-    Inventory,
+    Inventory {
+        #[serde(default, rename = "markdownImages")]
+        markdown_images: bool,
+    },
     Get {
+        library: String,
+        id: String,
+    },
+    Images {
         library: String,
         id: String,
     },
@@ -251,8 +258,8 @@ impl Server {
     fn request(&self, request: Request) -> Result<Value, AppError> {
         let directory_matches = self.directory == self.store.sync_directory()?;
         let library_matches = match &request {
-            Request::Inventory => true,
-            Request::Get { library, .. } | Request::Put { library, .. } => {
+            Request::Inventory { .. } => true,
+            Request::Get { library, .. } | Request::Images { library, .. } | Request::Put { library, .. } => {
                 *library == self.pairing.library
             }
         };
@@ -263,10 +270,12 @@ impl Server {
             });
         }
         Ok(match request {
-            Request::Inventory => {
-                json!({ "library": self.pairing.library, "hasHierarchy": true, "notes": self.store.sync_inventory()? })
+            Request::Inventory { markdown_images } => {
+                json!({ "library": self.pairing.library, "hasHierarchy": true, "hasMarkdownImages": markdown_images,
+                    "notes": self.store.sync_inventory(markdown_images)? })
             }
             Request::Get { id, .. } => serde_json::to_value(self.store.sync_get(&id)?)?,
+            Request::Images { id, .. } => serde_json::to_value(self.store.sync_images(&id)?)?,
             Request::Put { page, expected, .. } => {
                 let result = self.store.sync_put(page, expected)?;
                 if let Some(id) = &result.changed_id {

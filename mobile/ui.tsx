@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { CanvasEditor } from "../src/features/canvas/CanvasEditor";
 import { ContentHistory } from "../src/features/markdown/contentHistory";
 import { CanvasText, readCanvasText } from "../src/features/canvas/CanvasText";
@@ -10,6 +8,7 @@ import type { CanvasContent } from "../src/features/notes/types";
 import { countNoteChars, getDisplayTitle } from "../src/features/notes/noteUtils";
 import { libraryRows } from "./libraryTree";
 import type { Entry } from "./libraryTree";
+import { MarkdownReading } from "./MarkdownReading";
 import "katex/dist/katex.min.css";
 import "./ui.css";
 
@@ -18,6 +17,7 @@ interface Page extends CanvasContent {
 }
 interface Native {
   list(): string; read(id: string): string; save(page: string): string; remove(id: string): string;
+  imageReferences(id: string): string;
   updates(): void; sync(): void; version(): string; openLink(url: string): void;
   saveAttachment(name: string, data: string): void;
 }
@@ -46,6 +46,7 @@ function saveAttachment(name: string, data: string) {
 function MobileApp() {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [page, setPage] = useState<Page | null>(null);
+  const [imageReferences, setImageReferences] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [editing, setEditing] = useState(false);
   const [mode, setMode] = useState<"write" | "read" | "layout">("read");
   const [search, setSearch] = useState("");
@@ -118,6 +119,8 @@ function MobileApp() {
   function open(id: string) {
     try {
       const item: Page = JSON.parse(window.Floral.read(id));
+      const images = item.kind === "markdown" ? Object.entries<string>(JSON.parse(window.Floral.imageReferences(id))) : [];
+      setImageReferences(new Map(images));
       if (item.kind === "canvas" && !item.background) item.background = legacyPaper;
       currentPage.current = item;
       history.current = new ContentHistory(getCanvas(item));
@@ -133,6 +136,7 @@ function MobileApp() {
     if (currentPage.current) return;
     const id = crypto.randomUUID().replace(/-/g, "");
     const canvas: CanvasContent = { boxes: [], background: kind === "canvas" ? background ?? { pattern: "plain" } : undefined };
+    setImageReferences(new Map());
     setEditingMode(true, "write");
     history.current = new ContentHistory(canvas);
     save({ id, kind, title: "", content: "", ...canvas, updated: Date.now() });
@@ -243,7 +247,7 @@ function MobileApp() {
     </nav>}
     {page.kind === "markdown" ? (
       !editing || mode === "read"
-        ? <article className="reading"><Markdown remarkPlugins={[remarkGfm]}>{page.content}</Markdown></article>
+        ? <MarkdownReading content={page.content} noteId={page.id} references={imageReferences} />
         : <textarea aria-label="Markdown 正文" className="body" placeholder="开始写作……" value={page.content}
             onChange={e => save({ ...page, content: e.target.value })} />
     ) : (
