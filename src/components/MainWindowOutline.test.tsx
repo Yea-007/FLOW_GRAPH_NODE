@@ -139,19 +139,34 @@ describe("MainWindow version badge & Feishu-style outline", () => {
     "第二篇笔记",
     "# 第二篇一级标题\n\n## 第二篇二级标题",
   );
+  const mdMultiSectionNote = makeNote(
+    "md-multi",
+    "多章节文档",
+    [
+      "# 第一章",
+      "## 1.1 背景",
+      "### 1.1.1 细节",
+      "## 1.2 目标",
+      "# 第二章",
+      "## 2.1 方案",
+      "### 2.1.1 实现",
+    ].join("\n"),
+  );
   const canvasNote: Note = {
     ...makeNote("canvas-1", "自由画布笔记", ""),
     kind: "canvas",
     canvas: { version: 1, id: "canvas-1", title: "自由画布笔记", revision: 1, boxes: [] },
   };
 
-  test("renders top-left version badge and keeps Markdown outline closed by default", async () => {
+  test("renders top-left version badge (v2.2.1) and keeps Markdown outline closed by default", async () => {
     vi.mocked(listNotes).mockResolvedValue([metadataFromNote(mdNote1)]);
     vi.mocked(getNote).mockResolvedValue(mdNote1);
 
     await mount(<MainWindow />);
 
+    expect(appVersion).toBe("2.2.1");
     expect(container.textContent).toContain(`v${appVersion}`);
+    expect(container.textContent).toContain("v2.2.1");
 
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="展开目录"]');
     expect(toggle).not.toBeNull();
@@ -179,7 +194,7 @@ describe("MainWindow version badge & Feishu-style outline", () => {
     expect(aside).not.toBeNull();
     expect(container.querySelector('button[aria-label="收起目录"][aria-expanded="true"]')).not.toBeNull();
 
-    const outlineButtons = [...aside!.querySelectorAll("nav button")];
+    const outlineButtons = [...aside!.querySelectorAll<HTMLButtonElement>("button[data-outline-item]")];
     expect(outlineButtons.map((b) => b.textContent)).toEqual([
       "Linux教程（更新中）",
       "Linux 终端基础教程",
@@ -189,9 +204,10 @@ describe("MainWindow version badge & Feishu-style outline", () => {
     ]);
 
     // Check hierarchy indentation increases with heading depth.
-    const h1Pad = Number.parseInt((outlineButtons[1] as HTMLElement).style.paddingLeft, 10);
-    const h2Pad = Number.parseInt((outlineButtons[2] as HTMLElement).style.paddingLeft, 10);
-    const h3Pad = Number.parseInt((outlineButtons[3] as HTMLElement).style.paddingLeft, 10);
+    const outlineRows = [...aside!.querySelectorAll<HTMLElement>("[data-outline-row]")];
+    const h1Pad = Number.parseInt(outlineRows[0].style.paddingLeft, 10);
+    const h2Pad = Number.parseInt(outlineRows[1].style.paddingLeft, 10);
+    const h3Pad = Number.parseInt(outlineRows[2].style.paddingLeft, 10);
     expect(h2Pad).toBeGreaterThan(h1Pad);
     expect(h3Pad).toBeGreaterThan(h2Pad);
 
@@ -200,7 +216,7 @@ describe("MainWindow version badge & Feishu-style outline", () => {
     previewRegion.scrollTo = scrollToSpy;
 
     await act(async () => {
-      (outlineButtons[2] as HTMLButtonElement).click();
+      outlineButtons[2].click();
     });
     expect(scrollToSpy).toHaveBeenCalledTimes(1);
     expect(outlineButtons[2].getAttribute("aria-current")).toBe("location");
@@ -241,5 +257,95 @@ describe("MainWindow version badge & Feishu-style outline", () => {
     expect(container.querySelector('aside[aria-label="文档目录"]')).toBeNull();
     expect(container.querySelector('button[aria-label="展开目录"]')).toBeNull();
     expect(container.querySelector('button[aria-label="收起目录"]')).toBeNull();
+  });
+
+  test("supports folding individual headings, highlighting collapsed active branches, and batch expand/collapse", async () => {
+    vi.mocked(listNotes).mockResolvedValue([metadataFromNote(mdNote1), metadataFromNote(mdMultiSectionNote)]);
+    vi.mocked(getNote).mockImplementation(async (id) => (id === "md-1" ? mdNote1 : mdMultiSectionNote));
+
+    await mount(<MainWindow />);
+    await clickByLabel("展开目录");
+
+    const aside = container.querySelector('aside[aria-label="文档目录"]')!;
+    const previewRegion = container.querySelector<HTMLDivElement>('div[role="region"][aria-label="笔记预览"]')!;
+    const scrollToSpy = vi.fn();
+    previewRegion.scrollTo = scrollToSpy;
+
+    // 1. Fold H2 heading "建议学习顺序" -> hides H3 "练习建议" without scrolling preview.
+    await clickByLabel("折叠 建议学习顺序");
+    expect(scrollToSpy).not.toHaveBeenCalled();
+    expect([...aside.querySelectorAll("button[data-outline-item]")].map((b) => b.textContent)).toEqual([
+      "Linux教程（更新中）",
+      "Linux 终端基础教程",
+      "建议学习顺序",
+      "学习建议",
+    ]);
+
+    // Expand "建议学习顺序" again -> "练习建议" reappears.
+    await clickByLabel("展开 建议学习顺序");
+    expect([...aside.querySelectorAll("button[data-outline-item]")].map((b) => b.textContent)).toEqual([
+      "Linux教程（更新中）",
+      "Linux 终端基础教程",
+      "建议学习顺序",
+      "练习建议",
+      "学习建议",
+    ]);
+
+    // 2. Select H3 "练习建议", then fold H2 "建议学习顺序" -> parent row gets active-branch highlight.
+    const h3Button = [...aside.querySelectorAll<HTMLButtonElement>("button[data-outline-item]")].find(
+      (b) => b.textContent === "练习建议",
+    )!;
+    await act(async () => {
+      h3Button.click();
+    });
+    expect(h3Button.getAttribute("aria-current")).toBe("location");
+
+    await clickByLabel("折叠 建议学习顺序");
+    const h2Row = [...aside.querySelectorAll<HTMLElement>("[data-outline-row]")].find(
+      (row) => row.textContent?.includes("建议学习顺序"),
+    )!;
+    expect(h2Row.getAttribute("data-outline-active-branch")).toBe("true");
+
+    // 3. Fold H1 "Linux 终端基础教程" -> hides all nested H2/H3 headings under it.
+    await clickByLabel("折叠 Linux 终端基础教程");
+    expect([...aside.querySelectorAll("button[data-outline-item]")].map((b) => b.textContent)).toEqual([
+      "Linux教程（更新中）",
+      "Linux 终端基础教程",
+    ]);
+
+    // 4. Switch to multi-section document and test batch "全部折叠" / "全部展开".
+    const multiNoteButton = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("多章节文档"));
+    expect(multiNoteButton).toBeDefined();
+    await act(async () => {
+      multiNoteButton!.click();
+    });
+    await clickByLabel("展开目录");
+
+    const multiAside = container.querySelector('aside[aria-label="文档目录"]')!;
+    const collapseAllBtn = multiAside.querySelector<HTMLButtonElement>('button[aria-label="全部折叠"]')!;
+    const expandAllBtn = multiAside.querySelector<HTMLButtonElement>('button[aria-label="全部展开"]')!;
+
+    await act(async () => {
+      collapseAllBtn.click();
+    });
+    expect([...multiAside.querySelectorAll("button[data-outline-item]")].map((b) => b.textContent)).toEqual([
+      "多章节文档",
+      "第一章",
+      "第二章",
+    ]);
+
+    await act(async () => {
+      expandAllBtn.click();
+    });
+    expect([...multiAside.querySelectorAll("button[data-outline-item]")].map((b) => b.textContent)).toEqual([
+      "多章节文档",
+      "第一章",
+      "1.1 背景",
+      "1.1.1 细节",
+      "1.2 目标",
+      "第二章",
+      "2.1 方案",
+      "2.1.1 实现",
+    ]);
   });
 });

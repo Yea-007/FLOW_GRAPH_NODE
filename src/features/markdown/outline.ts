@@ -8,6 +8,10 @@ export interface OutlineHeading {
   line: number;
 }
 
+export interface OutlineTreeNode extends OutlineHeading {
+  children: OutlineTreeNode[];
+}
+
 type MdastNode = ReturnType<typeof fromMarkdown> | ReturnType<typeof fromMarkdown>["children"][number];
 
 function headingPlainText(node: MdastNode): string {
@@ -44,4 +48,38 @@ export function extractOutline(content: string): OutlineHeading[] {
   }
 
   return headings;
+}
+
+export function buildOutlineTree(headings: OutlineHeading[]): OutlineTreeNode[] {
+  const roots: OutlineTreeNode[] = [];
+  const stack: OutlineTreeNode[] = [];
+
+  for (const heading of headings) {
+    const node: OutlineTreeNode = { ...heading, children: [] };
+    while (stack.length > 0 && stack[stack.length - 1].level >= node.level) {
+      stack.pop();
+    }
+    if (stack.length === 0) {
+      roots.push(node);
+    } else {
+      stack[stack.length - 1].children.push(node);
+    }
+    stack.push(node);
+  }
+
+  return roots;
+}
+
+export function collectParentOffsets(nodes: OutlineTreeNode[]): number[] {
+  const offsets: number[] = [];
+  const visit = (items: OutlineTreeNode[]) => {
+    for (const item of items) {
+      if (item.children.length > 0) {
+        offsets.push(item.offset);
+        visit(item.children);
+      }
+    }
+  };
+  visit(nodes);
+  return offsets;
 }

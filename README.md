@@ -8,7 +8,7 @@ FLOW_GRAPH_NODE 基于 Achilng 的花笺项目二次开发，源码按 MIT 许�
 
 | 平台 | 版本 | 获取方式 |
 | --- | --- | --- |
-| Windows | 2.2.0，支持局域网同步、全文搜索、历史版本、回收站与整库备份 | [从源码构建](#windows-桌面版) |
+| Windows | 2.2.1，支持局域网同步、全文搜索、历史版本、回收站与整库备份 | [从源码构建](#windows-桌面版) |
 | Android | 1.2.0，支持全文搜索、三套配色、启动自动同步与局域网同步 | [下载扫码分发包（ZIP）](https://github.com/Yea-007/FLOW_GRAPH_NODE/raw/refs/heads/main/mobile/downloads/floral-android-1.2.0.zip)，需要 Android 8 或更高版本 |
 
 Windows 2.0.0 的 x64 安装包仍可在历史发布页下载。局域网同步需要 Windows 2.1.0 或更高版本。 [Windows 2.0.0 发布页](https://github.com/Yea-007/FLOW_GRAPH_NODE/releases/tag/v2.0.0) · [更早版本](https://github.com/Yea-007/FLOW_GRAPH_NODE/releases)

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { extractOutline } from "./outline";
+import { buildOutlineTree, collectParentOffsets, extractOutline } from "./outline";
 
 describe("extractOutline", () => {
   test("extracts H1-H6 headings with levels, line numbers, and offsets", () => {
@@ -72,5 +72,75 @@ describe("extractOutline", () => {
       { level: 2, text: "Setext 二级", offset: 30, line: 5 },
       { level: 2, text: "重复标题", offset: 46, line: 7 },
     ]);
+  });
+});
+
+describe("buildOutlineTree & collectParentOffsets", () => {
+  test("builds nested parent-child branches across multiple H1/H2/H3 sections", () => {
+    const headings = extractOutline([
+      "# 第一章",
+      "## 1.1 背景",
+      "### 1.1.1 细节",
+      "## 1.2 目标",
+      "# 第二章",
+      "## 2.1 方案",
+    ].join("\n"));
+
+    const tree = buildOutlineTree(headings);
+    expect(tree.map((node) => ({
+      text: node.text,
+      children: node.children.map((c) => ({
+        text: c.text,
+        children: c.children.map((g) => g.text),
+      })),
+    }))).toEqual([
+      {
+        text: "第一章",
+        children: [
+          { text: "1.1 背景", children: ["1.1.1 细节"] },
+          { text: "1.2 目标", children: [] },
+        ],
+      },
+      {
+        text: "第二章",
+        children: [
+          { text: "2.1 方案", children: [] },
+        ],
+      },
+    ]);
+
+    expect(collectParentOffsets(tree)).toEqual([
+      headings[0].offset,
+      headings[1].offset,
+      headings[4].offset,
+    ]);
+  });
+
+  test("attaches skipped heading levels cleanly under nearest enclosing heading", () => {
+    const headings = extractOutline([
+      "# H1",
+      "### H3",
+      "## H2",
+    ].join("\n"));
+
+    const tree = buildOutlineTree(headings);
+    expect(tree).toHaveLength(1);
+    expect(tree[0].text).toBe("H1");
+    expect(tree[0].children.map((c) => c.text)).toEqual(["H3", "H2"]);
+    expect(collectParentOffsets(tree)).toEqual([headings[0].offset]);
+  });
+
+  test("keeps lower-level headings before higher-level headings as sibling roots", () => {
+    const headings = extractOutline([
+      "## 先出现二级",
+      "### 二级下的三级",
+      "# 后出现一级",
+    ].join("\n"));
+
+    const tree = buildOutlineTree(headings);
+    expect(tree.map((n) => n.text)).toEqual(["先出现二级", "后出现一级"]);
+    expect(tree[0].children.map((c) => c.text)).toEqual(["二级下的三级"]);
+    expect(tree[1].children).toEqual([]);
+    expect(collectParentOffsets(tree)).toEqual([headings[0].offset]);
   });
 });
