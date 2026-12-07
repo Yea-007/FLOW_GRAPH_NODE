@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
+import { version as appVersion } from "../../package.json";
 import { MainWindow } from "./MainWindow";
 
 describe("MainWindow settings", () => {
-  test("can render the settings panel with the loaded config", () => {
+  test("can render the settings panel with the loaded config and shows version badge", () => {
     const markup = renderToStaticMarkup(
       <MainWindow
         initialSettingsOpen
@@ -26,5 +27,6 @@ describe("MainWindow settings", () => {
 
     expect(markup).toContain("应用设置");
     expect(markup).toContain("D:\\Notes\\花笺");
+    expect(markup).toContain(`v${appVersion}`);
   });
 });

@@ -108,6 +108,7 @@ export function mappedPreviewPlugin(content: string, ranges: StyleRange[]) {
         if (node.tagName === "pre") return [mapCode(node, index, line.offset)];
         if (isMath(node)) return [element("span", { dataPreviewLine: line.offset }, [node])];
         if (["code", "img", "hr", "tr"].includes(node.tagName)) node.properties.dataPreviewLine = line.offset;
+        if (/^h[1-6]$/.test(node.tagName)) node.properties.dataHeadingOffset = line.offset;
         if (node.tagName === "li") mapTask(node);
       }
       node.children = node.children.flatMap(mapNode) as Element["children"];

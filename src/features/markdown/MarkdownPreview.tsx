@@ -110,25 +110,35 @@ function ImgRenderer({ src, alt, notesDir }: { src?: string; alt?: string; notes
 
 function buildComponents(notesDir?: string): Components {
   return {
-    h1: ({ children }) => (
-      <h1 className="text-[22px] font-display font-bold text-ink mt-6 mb-4 tracking-wide">
+    h1: ({ node, children }) => (
+      <h1 data-heading-offset={node?.properties.dataHeadingOffset as number | undefined} className="text-[22px] font-display font-bold text-ink mt-6 mb-4 tracking-wide">
         {children}
       </h1>
     ),
-    h2: ({ children }) => (
-      <h2 className="text-[17px] font-display font-bold text-ink mt-7 mb-3 tracking-wide">
+    h2: ({ node, children }) => (
+      <h2 data-heading-offset={node?.properties.dataHeadingOffset as number | undefined} className="text-[17px] font-display font-bold text-ink mt-7 mb-3 tracking-wide">
         {children}
       </h2>
     ),
-    h3: ({ children }) => (
-      <h3 className="text-[15px] font-display font-bold text-ink mt-5 mb-2 tracking-wide">
+    h3: ({ node, children }) => (
+      <h3 data-heading-offset={node?.properties.dataHeadingOffset as number | undefined} className="text-[15px] font-display font-bold text-ink mt-5 mb-2 tracking-wide">
         {children}
       </h3>
     ),
-    h4: ({ children }) => (
-      <h4 className="text-[14px] font-display font-semibold text-ink mt-4 mb-2 tracking-wide">
+    h4: ({ node, children }) => (
+      <h4 data-heading-offset={node?.properties.dataHeadingOffset as number | undefined} className="text-[14px] font-display font-semibold text-ink mt-4 mb-2 tracking-wide">
         {children}
       </h4>
+    ),
+    h5: ({ node, children }) => (
+      <h5 data-heading-offset={node?.properties.dataHeadingOffset as number | undefined} className="text-[13px] font-display font-semibold text-ink mt-3.5 mb-1.5 tracking-wide">
+        {children}
+      </h5>
+    ),
+    h6: ({ node, children }) => (
+      <h6 data-heading-offset={node?.properties.dataHeadingOffset as number | undefined} className="text-[12px] font-display font-semibold text-ink-soft mt-3 mb-1.5 tracking-wide">
+        {children}
+      </h6>
     ),
     p: ({ children }) => (
       <p className="text-ink-soft leading-[1.9]">{children}</p>

@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
+import { version as appVersion } from "../../package.json";
 import { CanvasEditor } from "../features/canvas/CanvasEditor";
 import { canvasContent, canvasSummary, readDefaultBackground } from "../features/canvas/canvasModel";
 import type { CanvasContent, NoteKind } from "../features/notes/types";
 import { exportCanvasNote, importCanvasNote, exportMarkdownNote, importMarkdownNote } from "../features/importExport/api";
+import { DocumentOutline } from "../features/markdown/DocumentOutline";
 import { MarkdownPreview } from "../features/markdown/MarkdownPreview";
+import { extractOutline } from "../features/markdown/outline";
 import { resolvePreviewEdit, type PreviewEdit } from "../features/markdown/previewEditing";
 import { migrateLegacyStyles, type EditorDocument } from "../features/markdown/documentModel";
 import { findTextEdit, rebaseStyles, setRangeStyle, type StyleRange, type TextEdit } from "../features/markdown/styleRanges";
 import { ContentHistory } from "../features/markdown/contentHistory";
-import { useNoteView } from "../features/markdown/useNoteView";
+import { scrollEditorToOffset, useNoteView } from "../features/markdown/useNoteView";
 import {
   chooseNotesDirectory,
   getConfig,
@@ -306,6 +309,10 @@ export function MainWindow({
   const [bookmarks, setBookmarks] = useState<NoteBookmark[]>(emptyBookmarks);
   const [markingBookmark, setMarkingBookmark] = useState(false);
   const [bookmarkJump, setBookmarkJump] = useState<{ offset: number } | null>(null);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [activeOutlineOffset, setActiveOutlineOffset] = useState<number | null>(null);
+  const outlineScrollLockUntilRef = useRef(0);
+  const contentPaneRef = useRef<HTMLDivElement>(null);
   const [canvas, setCanvas] = useState<CanvasContent>();
   const boxes = canvas?.boxes;
   const canvasRevision = useRef(new Map<string, number>());
@@ -421,11 +428,17 @@ export function MainWindow({
     [content],
   );
   const charCount = useMemo(() => countNoteChars(content), [content]);
+  const outlineHeadings = useMemo(() => (canvas ? [] : extractOutline(content)), [canvas, content]);
 
   const applyNote = useCallback((note: Note) => {
     if (activeIdRef.current !== note.id) {
       reloadRequestRef.current = null;
       setReloadState(null);
+      setOutlineOpen(false);
+      setActiveOutlineOffset(null);
+    } else if (note.canvas) {
+      setOutlineOpen(false);
+      setActiveOutlineOffset(null);
     }
     setSelectedId(note.id);
     setTitle(note.title);
@@ -498,6 +511,8 @@ export function MainWindow({
     setContent(""); setRanges([]); setBookmarks(emptyBookmarks);
     setMarkingBookmark(false);
     setBookmarkJump(null);
+    setOutlineOpen(false);
+    setActiveOutlineOffset(null);
     setSaveState("idle");
   }, []);
 
@@ -968,9 +983,66 @@ export function MainWindow({
     );
   }, []);
 
+  const syncActiveOutlineHeading = useCallback(() => {
+    if (!outlineOpen || Date.now() < outlineScrollLockUntilRef.current) return;
+    const scroller = previewScrollRef.current;
+    if (!scroller) return;
+    if (scroller.scrollTop <= 8) {
+      setActiveOutlineOffset(null);
+      return;
+    }
+    const threshold = scroller.getBoundingClientRect().top + 28;
+    let active: number | null = null;
+    for (const heading of scroller.querySelectorAll<HTMLElement>("[data-heading-offset]")) {
+      if (heading.getBoundingClientRect().top <= threshold) {
+        const value = Number(heading.dataset.headingOffset);
+        if (!Number.isNaN(value)) active = value;
+      } else {
+        break;
+      }
+    }
+    setActiveOutlineOffset(active);
+  }, [outlineOpen, previewScrollRef]);
+
+  useEffect(() => {
+    syncActiveOutlineHeading();
+  }, [outlineOpen, outlineHeadings, viewMode, syncActiveOutlineHeading]);
+
+  const handleSelectOutlineTop = useCallback(() => {
+    outlineScrollLockUntilRef.current = Date.now() + 400;
+    setActiveOutlineOffset(null);
+    const behavior = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    if (viewMode !== "edit" && previewScrollRef.current) {
+      previewScrollRef.current.scrollTo?.({ top: 0, behavior });
+    }
+    if (viewMode !== "preview" && contentRef.current) {
+      contentRef.current.scrollTop = 0;
+    }
+  }, [contentRef, previewScrollRef, viewMode]);
+
+  const handleSelectOutlineHeading = useCallback((offset: number) => {
+    outlineScrollLockUntilRef.current = Date.now() + 400;
+    setActiveOutlineOffset(offset);
+    const behavior = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    if (viewMode !== "edit" && previewScrollRef.current) {
+      const scroller = previewScrollRef.current;
+      const target = scroller.querySelector<HTMLElement>(`[data-heading-offset="${offset}"]`);
+      if (target) {
+        const top = Math.max(
+          0,
+          scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12,
+        );
+        scroller.scrollTo?.({ top, behavior });
+      }
+    }
+    if (viewMode !== "preview" && contentRef.current) {
+      scrollEditorToOffset(contentRef.current, lines, offset);
+    }
+  }, [contentRef, lines, previewScrollRef, viewMode]);
+
   const handleSplitResize = useCallback((delta: number) => {
     setSplitRatio((prev) => {
-      const totalWidth = window.innerWidth - sidebarWidth;
+      const totalWidth = contentPaneRef.current?.clientWidth || (window.innerWidth - sidebarWidth);
       if (totalWidth <= 0) return prev;
       const minFraction = MIN_EDITOR_WIDTH / totalWidth;
       const maxFraction = 1 - MIN_PREVIEW_WIDTH / totalWidth;
@@ -988,9 +1060,14 @@ export function MainWindow({
           onDoubleClick={handleTitleBarDoubleClick}
         >
           <div className="flex items-center gap-3 min-w-0">
-            <span className="text-[13px] font-display font-medium text-ink-soft tracking-wide">
-              花笺
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[13px] font-display font-medium text-ink-soft tracking-wide">
+                花笺
+              </span>
+              <span className="text-[10px] font-mono tabular-nums text-ink-ghost bg-paper-warm/80 border border-paper-deep/40 rounded px-1.5 py-0.5 leading-none shrink-0">
+                v{appVersion}
+              </span>
+            </div>
             <span className="text-[11px] text-ink-ghost font-body">—</span>
             <span className="text-[11px] text-ink-faint font-body truncate max-w-[240px]">
               {title || selectedNote?.preview || "无标题笔记"}
@@ -1203,6 +1280,34 @@ export function MainWindow({
                 className="w-full text-[20px] font-display font-bold text-ink placeholder:text-ink-ghost/50 tracking-wide disabled:opacity-60"
               />
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                {selectedId && !boxes && (
+                  <button
+                    type="button"
+                    aria-expanded={outlineOpen}
+                    aria-label={outlineOpen ? "收起目录" : "展开目录"}
+                    title={outlineOpen ? "收起目录" : "展开目录"}
+                    onClick={() => setOutlineOpen((open) => !open)}
+                    className={`-ml-1.5 flex h-6 items-center gap-1 rounded px-1.5 text-[11px] transition-colors cursor-pointer hover:bg-paper-warm hover:text-bamboo ${
+                      outlineOpen ? "bg-bamboo-mist text-bamboo" : "text-ink-faint"
+                    }`}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M8 6h13M8 12h13M8 18h13" />
+                      <path d="M3 6h.01M3 12h.01M3 18h.01" />
+                    </svg>
+                    <span>目录</span>
+                  </button>
+                )}
                 <span className="text-[10px] text-ink-ghost font-mono tabular-nums">
                   {selectedNote ? `${formatShortDate(selectedNote.updatedAt)} ${formatTime(selectedNote.updatedAt)}` : "--"}
                 </span>
@@ -1297,88 +1402,103 @@ export function MainWindow({
                   }} />
               ) : (
                 <>
-                  <div
-                    hidden={viewMode === "preview"}
-                    className="flex flex-col min-h-0 min-w-0"
-                    style={{
-                      width: viewMode === "split" ? `${splitRatio * 100}%` : "100%",
-                    }}
-                  >
-                    <div className="flex items-center flex-wrap gap-1 px-4 pt-2 pb-2 shrink-0 border-b border-paper-deep/50" role="toolbar" aria-label="Markdown 格式">
-                      <select aria-label="段落样式" defaultValue="" onChange={(e) => { if (contentRef.current && e.target.value) applyHeading(contentRef.current, e.target.value, formatContent, markDirty); e.target.value = ""; }} className="format-select"><option value="" disabled>段落</option><option value="0">正文</option>{[1,2,3,4,5,6].map(n => <option key={n} value={n}>标题 {n}</option>)}</select>
-                      {toolbarButtons.map((button) => (
-                        <button
-                          type="button"
-                          key={button.label}
-                          title={button.title}
-                          aria-label={button.title}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            if (contentRef.current) {
-                              applyFormat(contentRef.current, button.action, formatContent, markDirty);
-                            }
+                  {outlineOpen && (
+                    <DocumentOutline
+                      noteTitle={title || selectedNote?.preview || "无标题笔记"}
+                      headings={outlineHeadings}
+                      activeOffset={activeOutlineOffset}
+                      onSelectTop={handleSelectOutlineTop}
+                      onSelectHeading={handleSelectOutlineHeading}
+                      onClose={() => setOutlineOpen(false)}
+                    />
+                  )}
+                  <div ref={contentPaneRef} className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
+                    <div
+                      hidden={viewMode === "preview"}
+                      className="flex flex-col min-h-0 min-w-0"
+                      style={{
+                        width: viewMode === "split" ? `${splitRatio * 100}%` : "100%",
+                      }}
+                    >
+                      <div className="flex items-center flex-wrap gap-1 px-4 pt-2 pb-2 shrink-0 border-b border-paper-deep/50" role="toolbar" aria-label="Markdown 格式">
+                        <select aria-label="段落样式" defaultValue="" onChange={(e) => { if (contentRef.current && e.target.value) applyHeading(contentRef.current, e.target.value, formatContent, markDirty); e.target.value = ""; }} className="format-select"><option value="" disabled>段落</option><option value="0">正文</option>{[1,2,3,4,5,6].map(n => <option key={n} value={n}>标题 {n}</option>)}</select>
+                        {toolbarButtons.map((button) => (
+                          <button
+                            type="button"
+                            key={button.label}
+                            title={button.title}
+                            aria-label={button.title}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              if (contentRef.current) {
+                                applyFormat(contentRef.current, button.action, formatContent, markDirty);
+                              }
+                            }}
+                            className={`w-7 h-7 flex items-center justify-center rounded text-[13px] text-ink-soft hover:text-ink hover:bg-paper-warm transition-all cursor-pointer ${button.style}`}
+                          >
+                            {button.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex-1 overflow-y-auto px-5 pb-4">
+                        <textarea
+                          ref={contentRef}
+                          value={content}
+                          onScroll={(event) => trackScroll("edit", event)}
+                          onChange={(event) => {
+                            changeContent(event.target.value, true);
+                            markDirty();
                           }}
-                          className={`w-7 h-7 flex items-center justify-center rounded text-[13px] text-ink-soft hover:text-ink hover:bg-paper-warm transition-all cursor-pointer ${button.style}`}
-                        >
-                          {button.label}
-                        </button>
-                      ))}
+                          className="w-full h-full leading-[1.9] text-ink-soft font-mono placeholder:text-ink-ghost/40"
+                          style={{ fontSize: `${settingsConfig?.fontSize ?? 14}px` }}
+                          placeholder="开始写作……"
+                          spellCheck={false}
+                          disabled={!selectedId}
+                        />
+                      </div>
                     </div>
 
-                    <div className="flex-1 overflow-y-auto px-5 pb-4">
-                      <textarea
-                        ref={contentRef}
-                        value={content}
-                        onScroll={(event) => trackScroll("edit", event)}
-                        onChange={(event) => {
-                          changeContent(event.target.value, true);
-                          markDirty();
+                    {viewMode === "split" && (
+                      <ResizeHandle onDrag={handleSplitResize} />
+                    )}
+
+                    <div
+                      hidden={viewMode === "edit"}
+                      className={`flex flex-col min-h-0 min-w-0 ${viewMode === "preview" ? "pt-3" : ""}`}
+                      style={{
+                        width: viewMode === "split"
+                          ? `${(1 - splitRatio) * 100}%`
+                          : "100%",
+                      }}
+                    >
+                      {viewMode === "split" && (
+                        <div className="px-4 pt-2.5 pb-1 shrink-0">
+                          <span className="text-[10px] text-ink-ghost/60 font-mono tracking-widest uppercase">
+                            Preview
+                          </span>
+                        </div>
+                      )}
+                      <MarkdownPreview
+                        visible={viewMode !== "edit"}
+                        scrollRef={previewScrollRef}
+                        onScroll={(event) => {
+                          trackScroll("preview", event);
+                          syncActiveOutlineHeading();
                         }}
-                        className="w-full h-full leading-[1.9] text-ink-soft font-mono placeholder:text-ink-ghost/40"
-                        style={{ fontSize: `${settingsConfig?.fontSize ?? 14}px` }}
-                        placeholder="开始写作……"
-                        spellCheck={false}
-                        disabled={!selectedId}
+                        content={content}
+                        ranges={ranges}
+                        bookmarks={bookmarks}
+                        onMarkBookmark={markingBookmark ? markBookmark : undefined}
+                        bookmarkJump={bookmarkJump}
+                        onUndo={() => restoreHistory(false)}
+                        onRedo={() => restoreHistory(true)}
+                        onStyle={(start, end, property, value) => commitDocument({ ...documentRef.current, ranges: setRangeStyle(documentRef.current.ranges, start, end, property, value) })}
+                        onPreviewEdit={editFromPreview}
+                        fontSize={settingsConfig?.fontSize ?? 14}
+                        notesDir={settingsConfig?.notesDir}
                       />
                     </div>
-                  </div>
-
-                  {viewMode === "split" && (
-                    <ResizeHandle onDrag={handleSplitResize} />
-                  )}
-
-                  <div
-                    hidden={viewMode === "edit"}
-                    className={`flex flex-col min-h-0 min-w-0 ${viewMode === "preview" ? "pt-3" : ""}`}
-                    style={{
-                      width: viewMode === "split"
-                        ? `${(1 - splitRatio) * 100}%`
-                        : "100%",
-                    }}
-                  >
-                    {viewMode === "split" && (
-                      <div className="px-4 pt-2.5 pb-1 shrink-0">
-                        <span className="text-[10px] text-ink-ghost/60 font-mono tracking-widest uppercase">
-                          Preview
-                        </span>
-                      </div>
-                    )}
-                    <MarkdownPreview
-                      visible={viewMode !== "edit"}
-                      scrollRef={previewScrollRef}
-                      onScroll={(event) => trackScroll("preview", event)}
-                      content={content}
-                      ranges={ranges}
-                      bookmarks={bookmarks}
-                      onMarkBookmark={markingBookmark ? markBookmark : undefined}
-                      bookmarkJump={bookmarkJump}
-                      onUndo={() => restoreHistory(false)}
-                      onRedo={() => restoreHistory(true)}
-                      onStyle={(start, end, property, value) => commitDocument({ ...documentRef.current, ranges: setRangeStyle(documentRef.current.ranges, start, end, property, value) })}
-                      onPreviewEdit={editFromPreview}
-                      fontSize={settingsConfig?.fontSize ?? 14}
-                      notesDir={settingsConfig?.notesDir}
-                    />
                   </div>
                 </>
               )}

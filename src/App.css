@@ -186,6 +186,18 @@ textarea::placeholder, input::placeholder {
 .animate-note-enter {
   animation: note-enter 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+@keyframes outline-enter {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.animate-outline-enter {
+  animation: outline-enter 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-outline-enter {
+    animation: none;
+  }
+}
 /* Delete confirm inline pop */
 @keyframes delete-confirm-enter {
   from { opacity: 0; transform: scale(0.9); }

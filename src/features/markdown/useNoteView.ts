@@ -96,6 +96,14 @@ function restorePreview(preview: HTMLDivElement, anchor: Anchor, inset: number) 
     + (offset === anchor.offset ? Math.min(inset, Math.max(0, bottom - rect.top - 1)) : 0);
 }
 
+export function scrollEditorToOffset(editor: HTMLTextAreaElement, lines: Lines, offset: number) {
+  if (offset <= 0) {
+    editor.scrollTop = 0;
+    return;
+  }
+  restoreEditor(editor, lines, { offset, inset: 0 }, 0);
+}
+
 export function useNoteView(initialMode: ViewMode, noteId: string | null, lines: Lines) {
   const [viewMode, updateViewMode] = useState(initialMode);
   const viewRef = useRef<HTMLDivElement>(null);
