@@ -255,6 +255,7 @@ textarea::placeholder, input::placeholder {
 
 .format-select { max-width: 92px; height: 28px; padding: 0 4px; border: 1px solid var(--color-paper-deep); border-radius: 4px; background: var(--color-cloud); color: var(--color-ink); font-size: 12px; cursor: pointer; }
 .format-select:focus-visible { outline: 2px solid var(--color-bamboo); }
+.format-select:disabled { opacity: 0.45; cursor: not-allowed; }
 
 :root { --format-red: #b52c2c; --format-orange: #a75000; --format-green: #08723a; --format-blue: #2458ba; --format-purple: #773bb0; }
 :root[data-theme="dark"] { --format-red: #ff9292; --format-orange: #ffbd79; --format-green: #86d9a4; --format-blue: #9bbcff; --format-purple: #d2abff; }

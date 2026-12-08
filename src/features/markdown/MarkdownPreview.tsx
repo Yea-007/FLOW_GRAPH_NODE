@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useState, useRef } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useRef } from "react";
 import type { MouseEvent, RefObject, UIEventHandler } from "react";
 import { mappedPreviewPlugin, sourceSelection } from "./previewMapping";
 import type { PreviewEdit } from "./previewEditing";
@@ -244,10 +244,48 @@ export const MarkdownPreview = memo(function MarkdownPreview({
   bookmarks, onMarkBookmark, bookmarkJump, scrollRef, onScroll, visible = true,
 }: MarkdownPreviewProps) {
   const root = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const interactingToolbarRef = useRef(false);
   const localScrollRef = useRef<HTMLDivElement>(null);
   const scrollerRef = scrollRef ?? localScrollRef;
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
+  const activeSelection = onMarkBookmark ? null : selection;
+
+  const updateSelection = useCallback((next: { start: number; end: number } | null) => {
+    setSelection((prev) =>
+      prev && next && prev.start === next.start && prev.end === next.end
+        ? prev
+        : prev === null && next === null
+          ? prev
+          : next,
+    );
+  }, []);
+
   useEffect(() => { setSelection(null); }, [content]);
+
+  useEffect(() => {
+    if (!visible || !onStyle || onMarkBookmark) return;
+    const handleMouseDown = (event: globalThis.MouseEvent) => {
+      interactingToolbarRef.current = Boolean(toolbarRef.current?.contains(event.target as Node | null));
+    };
+    const handleSelectionChange = () => {
+      if (!root.current) return;
+      const next = sourceSelection(root.current);
+      if (next !== null) {
+        updateSelection(next);
+        return;
+      }
+      if (!interactingToolbarRef.current && !toolbarRef.current?.contains(document.activeElement)) {
+        updateSelection(null);
+      }
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("selectionchange", handleSelectionChange);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("selectionchange", handleSelectionChange);
+    };
+  }, [visible, onStyle, onMarkBookmark, updateSelection]);
   const components = useMemo(() => buildComponents(notesDir), [notesDir]);
   const preview = useMemo(() => (
     !visible ? null : content.trim() ? (
@@ -290,8 +328,8 @@ export const MarkdownPreview = memo(function MarkdownPreview({
   }
 
   return <div className="flex min-h-0 flex-1 flex-col">
-    {onStyle && <div className="mx-6 flex shrink-0 flex-wrap gap-1 border-b border-paper-deep py-2" role="toolbar" aria-label="预览文字格式">
-      {(["color", "background", "size"] as const).map(property => <select key={property} aria-label={property === "color" ? "文字颜色" : property === "background" ? "背景颜色" : "文字大小"} className="format-select" disabled={!selection} value="" onChange={e => { if (selection) onStyle(selection.start, selection.end, property, e.target.value === "default" ? undefined : property === "size" ? Number(e.target.value) : e.target.value); }}>
+    {onStyle && <div ref={toolbarRef} className="mx-6 flex shrink-0 flex-wrap gap-1 border-b border-paper-deep py-2" role="toolbar" aria-label="预览文字格式">
+      {(["color", "background", "size"] as const).map(property => <select key={property} aria-label={property === "color" ? "文字颜色" : property === "background" ? "背景颜色" : "文字大小"} title={activeSelection ? undefined : "请先在预览中选中文字"} className="format-select" disabled={!activeSelection} value="" onChange={e => { if (activeSelection) onStyle(activeSelection.start, activeSelection.end, property, e.target.value === "default" ? undefined : property === "size" ? Number(e.target.value) : e.target.value); }}>
         <option value="" disabled>{property === "color" ? "文字颜色" : property === "background" ? "背景颜色" : "字号"}</option><option value="default">恢复默认</option>
         {(property === "size" ? [["12","12"],["16","16"],["20","20"],["24","24"]] : property === "color" ? [["red","红色"],["orange","橙色"],["green","绿色"],["blue","蓝色"],["purple","紫色"]] : [["yellow","黄色"],["pink","粉色"],["green","绿色"],["blue","蓝色"],["purple","紫色"]]).map(([v,label]) => <option key={v} value={v}>{label}</option>)}
       </select>)}
@@ -301,7 +339,17 @@ export const MarkdownPreview = memo(function MarkdownPreview({
         <span role="status" className="text-xs text-bamboo self-center">点击预览中的一行添加书签，按 Esc 取消</span>
       ) : <span className="text-xs text-ink-faint self-center">选中文字设置格式 · 点击任务框更新状态</span>}
     </div>}
-    <div ref={scrollerRef} onScroll={onScroll} role="region" aria-label="笔记预览" className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-2">
+    <div
+      ref={scrollerRef}
+      onScroll={onScroll}
+      onMouseUp={() => {
+        interactingToolbarRef.current = false;
+        if (root.current && !onMarkBookmark) updateSelection(sourceSelection(root.current));
+      }}
+      role="region"
+      aria-label="笔记预览"
+      className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-2"
+    >
       <div
         ref={root}
         tabIndex={onStyle ? 0 : undefined}
@@ -309,8 +357,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
         className="max-w-[560px] font-body"
         style={{ fontSize: `${fontSize}px` }}
         onClickCapture={pickBookmark}
-        onMouseUp={() => { if (root.current && !onMarkBookmark) setSelection(sourceSelection(root.current)); }}
-        onKeyUp={() => { if (root.current) setSelection(sourceSelection(root.current)); }}
+        onKeyUp={() => { if (root.current && !onMarkBookmark) updateSelection(sourceSelection(root.current)); }}
       >
         <PreviewEditContext.Provider value={onMarkBookmark ? undefined : onPreviewEdit}>
           {preview}
