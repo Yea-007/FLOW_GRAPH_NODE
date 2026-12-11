@@ -168,6 +168,35 @@ fn notes_export_canvas(id: String, path: PathBuf) -> Result<(), AppError> {
 }
 
 #[tauri::command]
+fn export_diagram_file(path: String, data_base64: String) -> Result<(), AppError> {
+    use base64::Engine as _;
+
+    let target = PathBuf::from(path);
+    let valid_ext = target
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "svg" | "png"))
+        .unwrap_or(false);
+    if !valid_ext {
+        return Err(AppError {
+            code: "invalidExtension".into(),
+            message: "仅支持导出 SVG 或 PNG 文件".into(),
+        });
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.trim())
+        .map_err(|_| AppError {
+            code: "invalidData".into(),
+            message: "图表数据解码失败".into(),
+        })?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&target, bytes)?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn open_main_note(app: AppHandle, id: String) -> Result<(), AppError> {
     let id = uuid::Uuid::parse_str(&id).map_err(|_| AppError { code: "invalidNoteId".into(), message: "自由笔记标识无效".into() })?;
     desktop::show_main_note(&app, Some(id))
@@ -239,6 +268,7 @@ pub fn run() {
             notes_save_canvas,
             notes_import_canvas,
             notes_export_canvas,
+            export_diagram_file,
             open_main_note,
             notes_reload_tree,
             notes_create,

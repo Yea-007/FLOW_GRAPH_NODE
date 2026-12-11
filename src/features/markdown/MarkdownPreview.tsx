@@ -10,6 +10,7 @@ import rehypeKatex from "rehype-katex";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Components } from "react-markdown";
 import { resolveImagePath } from "./imagePaths";
+import { MermaidDiagram } from "./MermaidDiagram";
 import { readFileBase64 } from "../notes/api";
 import type { NoteBookmark } from "../notes/bookmarks";
 
@@ -185,11 +186,20 @@ function buildComponents(notesDir?: string): Components {
         </code>
       );
     },
-    pre: ({ children }) => (
-      <pre className="my-3 px-4 py-3 rounded bg-paper-warm/80 overflow-x-auto">
-        {children}
-      </pre>
-    ),
+    pre: ({ node, children }) => {
+      if (node?.properties.dataPreviewDiagram === "mermaid") {
+        const source = typeof node.properties.dataDiagramSource === "string"
+          ? node.properties.dataDiagramSource
+          : "";
+        const previewLine = node.properties.dataPreviewLine as number | undefined;
+        return <MermaidDiagram code={source} previewLine={previewLine} />;
+      }
+      return (
+        <pre className="my-3 px-4 py-3 rounded bg-paper-warm/80 overflow-x-auto">
+          {children}
+        </pre>
+      );
+    },
     a: ({ href, children }) => {
       const match = href?.match(/^#floral-((?:(?:color|background|size)-(?:red|orange|green|blue|purple|yellow|pink|12|16|20|24))(?:-(?:color|background|size)-(?:red|orange|green|blue|purple|yellow|pink|12|16|20|24))*)$/);
       if (match) {

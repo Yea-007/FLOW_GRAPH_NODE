@@ -12,6 +12,11 @@ function isMath(node: Element) {
   return Array.isArray(classes) && classes.includes("language-math");
 }
 
+function isMermaid(node: Element) {
+  const classes = node.properties.className;
+  return Array.isArray(classes) && classes.some((cls) => typeof cls === "string" && cls.toLowerCase() === "language-mermaid");
+}
+
 /** Map visible rows before KaTeX replaces nodes. Render soft breaks here to retain source positions. */
 export function mappedPreviewPlugin(content: string, ranges: StyleRange[]) {
   const lines = sourceLines(content);
@@ -90,6 +95,18 @@ export function mappedPreviewPlugin(content: string, ranges: StyleRange[]) {
       const code = node.children[0];
       if (code?.type !== "element" || code.tagName !== "code") return node;
       if (isMath(code)) return element("div", mathProperties(node, offset), [node]);
+      if (isMermaid(code)) {
+        const source = code.children
+          .filter((child): child is Text => child.type === "text")
+          .map((child) => child.value)
+          .join("")
+          .replace(/\r?\n$/, "");
+        return element("pre", {
+          dataPreviewLine: offset,
+          dataPreviewDiagram: "mermaid",
+          dataDiagramSource: source,
+        }, []);
+      }
 
       const text = code.children[0];
       if (text?.type !== "text") return node;

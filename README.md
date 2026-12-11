@@ -8,7 +8,7 @@ FLOW_GRAPH_NODE 基于 Achilng 的花笺项目二次开发，源码按 MIT 许�
 
 | 平台 | 版本 | 获取方式 |
 | --- | --- | --- |
-| Windows | 2.2.1，支持局域网同步、全文搜索、历史版本、回收站与整库备份 | [从源码构建](#windows-桌面版) |
+| Windows | 2.3.0，支持 Mermaid 流程图渲染与导出、局域网同步、全文搜索、历史版本、回收站与整库备份 | [从源码构建](#windows-桌面版) |
 | Android | 1.2.0，支持全文搜索、三套配色、启动自动同步与局域网同步 | [下载扫码分发包（ZIP）](https://github.com/Yea-007/FLOW_GRAPH_NODE/raw/refs/heads/main/mobile/downloads/floral-android-1.2.0.zip)，需要 Android 8 或更高版本 |
 
 Windows 2.0.0 的 x64 安装包仍可在历史发布页下载。局域网同步需要 Windows 2.1.0 或更高版本。 [Windows 2.0.0 发布页](https://github.com/Yea-007/FLOW_GRAPH_NODE/releases/tag/v2.0.0) · [更早版本](https://github.com/Yea-007/FLOW_GRAPH_NODE/releases)
@@ -51,7 +51,7 @@ Windows 2.0.0 的 x64 安装包仍可在历史发布页下载。局域网同步�
 升级 Windows 版前，先保存笔记并从系统托盘退出花笺。使用安装包升级时，选择现有安装目录。Windows 2.0.0 及以上版本可以打开 1.1.0 的自由笔记。使用 2.0.0 或更高版本保存后的自由笔记，请在支持相应格式的版本中打开。
 
 1. 在笔记库选择 **＋ Markdown**，输入标题和正文。已有 `.md` 文件可通过 **导入 Markdown** 加入笔记库。
-2. 用 **编辑**、**分栏** 和 **预览** 切换视图。预览支持 Markdown 表格、任务列表、数学公式和本地图片。
+2. 用 **编辑**、**分栏** 和 **预览** 切换视图。预览支持 Markdown 表格、任务列表、数学公式、Mermaid 流程图（含大图缩放与导出）和本地图片。
 3. 在分栏或预览视图中，可以用顶部工具栏调整选中文字的颜色、背景和字号。点击预览中的任务框会同步更新 Markdown 的 `[ ]` 或 `[X]` 状态。普通正文在编辑区修改。
 
 ## 使用自由笔记和主题

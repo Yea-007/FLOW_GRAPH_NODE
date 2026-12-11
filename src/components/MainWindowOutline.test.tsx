@@ -158,15 +158,15 @@ describe("MainWindow version badge & Feishu-style outline", () => {
     canvas: { version: 1, id: "canvas-1", title: "自由画布笔记", revision: 1, boxes: [] },
   };
 
-  test("renders top-left version badge (v2.2.1) and keeps Markdown outline closed by default", async () => {
+  test("renders top-left version badge (v2.3.0) and keeps Markdown outline closed by default", async () => {
     vi.mocked(listNotes).mockResolvedValue([metadataFromNote(mdNote1)]);
     vi.mocked(getNote).mockResolvedValue(mdNote1);
 
     await mount(<MainWindow />);
 
-    expect(appVersion).toBe("2.2.1");
+    expect(appVersion).toBe("2.3.0");
     expect(container.textContent).toContain(`v${appVersion}`);
-    expect(container.textContent).toContain("v2.2.1");
+    expect(container.textContent).toContain("v2.3.0");
 
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="展开目录"]');
     expect(toggle).not.toBeNull();

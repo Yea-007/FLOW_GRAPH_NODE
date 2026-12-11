@@ -84,7 +84,7 @@ const MIN_PREVIEW_WIDTH = 200;
 const DEFAULT_SIDEBAR_WIDTH = 280;
 const emptyBookmarks: NoteBookmark[] = [];
 
-type FormatAction = "bold" | "italic" | "heading" | "hr" | "ul" | "ol" | "code" | "quote" | "strike" | "task" | "link" | "image" | "codeblock";
+type FormatAction = "bold" | "italic" | "heading" | "hr" | "ul" | "ol" | "code" | "quote" | "strike" | "task" | "link" | "image" | "codeblock" | "mermaid";
 
 const toolbarButtons: { label: string; title: string; style: string; action: FormatAction }[] = [
   { label: "B", title: "粗体", style: "font-bold", action: "bold" },
@@ -100,6 +100,7 @@ const toolbarButtons: { label: string; title: string; style: string; action: For
   { label: "🔗", title: "链接", style: "", action: "link" },
   { label: "▧", title: "图片", style: "", action: "image" },
   { label: "{ }", title: "代码块", style: "", action: "codeblock" },
+  { label: "◇", title: "流程图", style: "", action: "mermaid" },
 ];
 
 function applyFormat(
@@ -132,6 +133,18 @@ function applyFormat(
       result = before + prefix + text + suffix + after;
       cursorStart = start + prefix.length;
       cursorEnd = cursorStart + text.length;
+      break;
+    }
+    case "mermaid": {
+      const starter = "flowchart TD\n    A[开始] --> B{条件判断}\n    B -- 是 --> C[执行操作]\n    B -- 否 --> D[结束]";
+      const body = selected || starter;
+      const newlineBefore = before.endsWith("\n") || before === "" ? "" : "\n";
+      const newlineAfter = after.startsWith("\n") || after === "" ? "" : "\n";
+      const prefix = `${newlineBefore}\`\`\`mermaid\n`;
+      const suffix = `\n\`\`\`${newlineAfter}`;
+      result = before + prefix + body + suffix + after;
+      cursorStart = start + prefix.length;
+      cursorEnd = cursorStart + body.length;
       break;
     }
     case "bold": {

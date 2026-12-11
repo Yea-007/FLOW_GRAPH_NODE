@@ -304,3 +304,21 @@ textarea::placeholder, input::placeholder {
 [data-bookmarked] > img {
   outline: 2px solid var(--color-bamboo-light);
 }
+
+.mermaid-svg svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.mermaid-lightbox-svg svg {
+  max-width: none;
+  height: auto;
+  display: block;
+}
+
+.mermaid-card[data-bookmarked] {
+  outline: 2px solid var(--color-bamboo-light);
+  background-color: var(--color-bamboo-mist);
+}
